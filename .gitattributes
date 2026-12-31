@@ -1,0 +1,10 @@
+* text=auto
+*.c text eol=lf
+*.h text eol=lf
+*.S text eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.py text eol=lf
+*.lua text eol=lf
+src/winfile/LICENSE -text
+third_party/wine-10.0/** -text

@@ -1,0 +1,74 @@
+[
+  {
+    "dest": "local/tools/mame",
+    "url": "https://github.com/mamedev/mame/releases/download/mame0289/mame0289b_x64.exe",
+    "sha256": "A1AA7912168C9D1B05E611906BC21B8B9BE3935822AEAD36D12A1DA363150B7D",
+    "archive": true
+  },
+  {
+    "dest": "local/tools/gcc",
+    "url": "https://github.com/iratahack/m68k-elf-gcc/releases/download/v14.2.0_latest/i686-w64-mingw32.zip",
+    "sha256": "B7CDE7ADB002EA7BCE2EE2CD6C97F26459D126C64966B9F67E57C47C0BC98AF7",
+    "archive": true
+  },
+  {
+    "dest": "local/tools/watcom",
+    "url": "https://github.com/open-watcom/open-watcom-v2/releases/download/2026-12-05-Build/open-watcom-2_0-c-win-x64.exe",
+    "sha256": "FF9DE2ED476704C4ACF23292BFF0A9E954BF9851AD679BAC129CD006CC3F00AA",
+    "archive": true
+  },
+  {
+    "dest": "local/tools/python/machfs/__init__.py",
+    "url": "https://raw.githubusercontent.com/elliotnunn/machfs/4f554286e6f5276a5b4d6d76f64fcecce31f1c26/machfs/__init__.py",
+    "sha256": "F760917395CD0722C26B315F0497E7E8203760E97E7072A1C67A0D98D8053D68",
+    "archive": false
+  },
+  {
+    "dest": "local/tools/python/machfs/main.py",
+    "url": "https://raw.githubusercontent.com/elliotnunn/machfs/4f554286e6f5276a5b4d6d76f64fcecce31f1c26/machfs/main.py",
+    "sha256": "B951678A2EF24FADDD2C82D0170F8C86B7DB4C9FC8014DE2D44E66A5271A49AE",
+    "archive": false
+  },
+  {
+    "dest": "local/tools/python/machfs/directory.py",
+    "url": "https://raw.githubusercontent.com/elliotnunn/machfs/4f554286e6f5276a5b4d6d76f64fcecce31f1c26/machfs/directory.py",
+    "sha256": "18D969ED89CCDBF0795F1BF5CB1724B0D51B8424C07126F448F681483BF29408",
+    "archive": false
+  },
+  {
+    "dest": "local/tools/python/machfs/btree.py",
+    "url": "https://raw.githubusercontent.com/elliotnunn/machfs/4f554286e6f5276a5b4d6d76f64fcecce31f1c26/machfs/btree.py",
+    "sha256": "1221E5025451EC3B2B535C0728B38991AAE8F860F7F3C50CCAD3A7DC83E02D2F",
+    "archive": false
+  },
+  {
+    "dest": "local/tools/python/machfs/bitmanip.py",
+    "url": "https://raw.githubusercontent.com/elliotnunn/machfs/4f554286e6f5276a5b4d6d76f64fcecce31f1c26/machfs/bitmanip.py",
+    "sha256": "B8AAADA6FD7DE2348EEB20EB67C285D102C92724B5CE2D8587F5042FF5EBF6E2",
+    "archive": false
+  },
+  {
+    "dest": "local/tools/python/machfs/LICENSE",
+    "url": "https://raw.githubusercontent.com/elliotnunn/machfs/4f554286e6f5276a5b4d6d76f64fcecce31f1c26/LICENSE",
+    "sha256": "1DF882042CB67C08B4D8BB3ED48F4F4B62F403F3C3E7DEE2151A4DD538513DCF",
+    "archive": false
+  },
+  {
+    "dest": "local/tools/python/macresources/__init__.py",
+    "url": "https://raw.githubusercontent.com/elliotnunn/macresources/cc7c6aacec7d241c945d925c3a2473c3917ef4e0/macresources/__init__.py",
+    "sha256": "0C9A97C34EF86CD34E4CFE7BBA0FE68572E466109146B86C78EF5CF37D92CEA3",
+    "archive": false
+  },
+  {
+    "dest": "local/tools/python/macresources/main.py",
+    "url": "https://raw.githubusercontent.com/elliotnunn/macresources/cc7c6aacec7d241c945d925c3a2473c3917ef4e0/macresources/main.py",
+    "sha256": "01F08688C06DF12C2FDA07EB7D5EA8AB9F062FA5A18963AAC8A6545A4EC8B672",
+    "archive": false
+  },
+  {
+    "dest": "local/tools/python/macresources/LICENSE",
+    "url": "https://raw.githubusercontent.com/elliotnunn/macresources/cc7c6aacec7d241c945d925c3a2473c3917ef4e0/LICENSE",
+    "sha256": "1DF882042CB67C08B4D8BB3ED48F4F4B62F403F3C3E7DEE2151A4DD538513DCF",
+    "archive": false
+  }
+]

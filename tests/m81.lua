@@ -1,0 +1,77 @@
+return function(get,expect,click,typekeys,screen,check_pointer,wait,abort,travel,drag,mem)
+    local function shot(name)
+        emu.wait(0.3)
+        screen:snapshot(name..".png")
+        check_pointer()
+    end
+    local function text(s)
+        for i=1,#s do assert(mem:read_u8(get(62)+i-1)==s:byte(i),"unexpected native text") end
+        assert(mem:read_u8(get(62)+#s)==0,"wrong native text length")
+    end
+    local function digit()
+        wait(67,0)
+        local t={}
+        local x,y=get(72)+64,get(73)+32
+        for j=0,15 do
+            for i=0,8 do
+                local b=mem:read_u8(get(3)+(y+j)*64+((x+i)>>3))
+                t[#t+1]=(b>>(7-((x+i)&7)))&1
+            end
+        end
+        return table.concat(t)
+    end
+    expect(9,4)
+    click(49,291);click(49,291);expect(18,1);expect(20,4)
+    shot("win16-accessories")
+    click(426,138);click(426,138);wait(9,9);wait(93,1)
+    expect(127,25);expect(122,2);expect(125,48)
+    shot("win16-desktop")
+    local zero=digit()
+    click(106,110);wait(125,49);wait(93,1)
+    assert(zero~=digit(),"TextOut unchanged")
+    expect(75,1);check_pointer()
+    drag(110,50,416,56)
+    wait(72,346);expect(73,46)
+    click(414,116);wait(125,50);wait(93,1)
+    local two=digit()
+    assert(two~=zero)
+    -- A minimized guest must not run or disappear when another task starts.
+    click(485,55);expect(9,4);expect(71,512)
+    local idle=get(82)
+    click(95,140);click(95,140);wait(9,6)
+    typekeys("12");click(239,289);typekeys("30\r")
+    text("42.");expect(82,idle)
+    click(470,300);expect(9,9);expect(71,0);expect(125,50)
+    assert(two==digit(),"wrong restored counter pixels")
+    shot("win16-calculator")
+    click(300,10);expect(9,4)
+    typekeys("frnotepad\r");wait(9,7);expect(70,3)
+    typekeys("win68k on the se/30\r12 + 30 = 42")
+    text("win68k on the se/30\n12 + 30 = 42")
+    click(411,115);wait(125,51);wait(93,1);expect(124,3)
+    travel(463,133)
+    shot("win16-together")
+    print("PASS Win16, Program Manager, Calculator and Notepad",get(121),"calls",get(122),"callbacks",get(82),"steps")
+    -- Cover the guest with a native window and uncover it by minimizing.
+    drag(250,177,250,62)
+    click(411,115);expect(9,7);expect(125,51)
+    click(477,62);expect(71,128);expect(9,9)
+    typekeys(" ");wait(125,52);expect(124,4)
+    click(306,300);expect(9,7);expect(71,0)
+    text("win68k on the se/30\n12 + 30 = 42")
+    click(492,62);expect(74,512)
+    click(503,9);expect(74,330)
+    click(181,62);expect(61,4)
+    click(414,116);expect(61,4);expect(125,52)
+    typekeys("n");expect(9,9)
+    click(21,53);expect(9,9)
+    click(355,55);wait(9,4);expect(81,1);expect(83,0);expect(126,0)
+    typekeys("frclick.exe\r");wait(9,9);wait(93,1);expect(125,48)
+    abort();wait(9,4);expect(81,7)
+    typekeys("frmissing.exe\r");expect(22,11);typekeys("\r")
+    typekeys("frc:\\windows\\click.exe\r");wait(9,9);wait(93,1);expect(125,48)
+    click(49,49);wait(9,4);expect(81,1)
+    print("PASS missing executable rejected and explicit FAT16 path loaded")
+    click(465,101);expect(19,2)
+    print("PASS overlap, focus, minimize, restore, modal input, clean exit, fresh launch and abort")
+end
