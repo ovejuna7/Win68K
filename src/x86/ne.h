@@ -12,7 +12,7 @@ static inline int ne_bind(NEImports *m,unsigned id) {
     m->bit[id>>3]|=1u<<(id&7);
     return 1;
 }
-enum { NE_SEGMENTS=32, NE_BLOCKS=48, NE_RES=128, NE_GATE=0xffff, NE_RETURN=0xfffe, NE_EVENTS=8 };
+enum { NE_SEGMENTS=128, NE_BLOCKS=48, NE_RES=512, NE_FLAGS=0x12, NE_GATE=0xffff, NE_RETURN=0xfffe, NE_DLL_INIT=0xfffd, NE_EVENTS=8 };
 enum { GET_VERSION,WAIT_EVENT,GET_MODULE,LENGTH,INIT_TASK,MESSAGE_BOX,INIT_APP,
        POST_QUIT,BEGIN_PAINT,END_PAINT,CREATE,SHOW,REGISTER,DEFAULT_PROC,
        GET_MESSAGE,TRANSLATE,DISPATCH,INVALIDATE,CURSOR,FORMAT,TEXT_OUT,
@@ -476,7 +476,125 @@ enum { GET_VERSION,WAIT_EVENT,GET_MODULE,LENGTH,INIT_TASK,MESSAGE_BOX,INIT_APP,
        W_LOADMENUINDIRECT,
        W_MAPDIALOGRECT,
        W_MESSAGEBEEP,
-       W_REDRAWWINDOW,NE_APIS };
+       W_REDRAWWINDOW,W_DOS3CALL,
+       W_SETACTIVEWINDOW,
+       W_GETLASTACTIVEPOPUP,
+       W_SHELLABOUT,
+       W_CHOOSEFONT,
+       W_BRINGWINDOWTOTOP,
+       W_FATALEXIT,
+       W_FATALAPPEXIT,
+       W_LOCKSEGMENT,
+       W_UNLOCKSEGMENT,
+       W_WINHELP,
+       W_OPENFILE,
+       W_CREATEDIALOG,
+       W_ISDIALOGMESSAGE,
+       W_ESCAPE,
+       W_CREATEDC,
+       W_GETOPENFILENAME,
+       W_GETSAVEFILENAME,
+       W_FINDTEXT,
+       W_PRINTDLG,
+       W_COMMDLGEXTENDEDERROR,
+       W_ANSITOOEM,
+       W_OEMTOANSI,
+       W_DRAGACCEPTFILES,
+       W_DRAGQUERYFILE,
+       W_DRAGFINISH,
+       W_LINEDDA,
+       W_SETDIBITSTODEVICE,
+       W_OPENSOUND,
+       W_CLOSESOUND,
+       W_SETVOICENOTE,
+       W_SETVOICEACCENT,
+       W_STARTSOUND,
+       W_STOPSOUND,
+       W__FPMATH,
+       W_PLAYMETAFILE,
+       W_CREATEMETAFILE,
+       W_CLOSEMETAFILE,
+       W_CREATEIC,
+       W_EXCLUDECLIPRECT,
+       W_GETCHARABCWIDTHS,
+       W_UPDATECOLORS,
+       W_EXTFLOODFILL,
+       W_STRETCHDIBITS,
+       W_CREATEPOLYGONRGN,
+       W_ENUMOBJECTS,
+       W_GLOBALNOTIFY,
+       W_GETTEMPFILENAME,
+       W_GLOBALLRUNEWEST,
+       W_GETTEMPDRIVE,
+       W_GETMESSAGEEXTRAINFO,
+       W_SCROLLWINDOW,
+       W_REGCREATEKEY,
+       W_REGCLOSEKEY,
+       W_REGSETVALUE,
+       W_REGQUERYVALUE,
+       W_OLEREGISTERSERVER,
+       W_OLEREVOKESERVER,
+       W_OLEBLOCKSERVER,
+       W_OLEUNBLOCKSERVER,
+       W_OLEREGISTERSERVERDOC,
+       W_OLEREVOKESERVERDOC,
+       W_OLERENAMESERVERDOC,
+       W_OLESAVEDSERVERDOC,
+       W_DELETEMETAFILE,
+       W_GETSYSTEMPALETTEUSE,
+       W_GETSYSTEMPALETTEENTRIES,
+       W_SETWINDOWSHOOK,
+       W_GRAYSTRING,
+       W_SETPARENT,
+       W_UNHOOKWINDOWSHOOK,
+       W_DEFHOOKPROC,
+       W_CREATEDIALOGPARAM,
+       W_OPENDRIVER,
+       W_CLOSEDRIVER,
+       W_BEGINDEFERWINDOWPOS,
+       W_DEFERWINDOWPOS,
+       W_ENDDEFERWINDOWPOS,
+       W_SETWINDOWSHOOKEX,
+       W_UNHOOKWINDOWSHOOKEX,
+       W_CALLNEXTHOOKEX,
+       W_DEFDLGPROC,
+       W_SYSTEMPARAMETERSINFO,
+       W_WNETGETCONNECTION,
+       W_DRAWICON,
+       W_VKKEYSCAN,
+       W_SNDPLAYSOUND,
+       W_MIDIOUTGETNUMDEVS,
+       W_MIDIINGETNUMDEVS,
+       W_AUXGETNUMDEVS,
+       W_WAVEOUTGETNUMDEVS,
+       W_WAVEOUTOPEN,
+       W_WAVEOUTCLOSE,
+       W_WAVEOUTPREPAREHEADER,
+       W_WAVEOUTUNPREPAREHEADER,
+       W_WAVEOUTWRITE,
+       W_WAVEOUTRESET,
+       W_WAVEOUTGETPOSITION,
+       W_WAVEINGETNUMDEVS,
+       W_WAVEINOPEN,
+       W_WAVEINCLOSE,
+       W_WAVEINPREPAREHEADER,
+       W_WAVEINUNPREPAREHEADER,
+       W_WAVEINADDBUFFER,
+       W_WAVEINSTART,
+       W_WAVEINRESET,
+       W_WAVEINGETPOSITION,
+       W_MCISENDCOMMAND,
+       W_MCISENDSTRING,
+       W_MCIGETERRORSTRING,
+       W_MMIOOPEN,
+       W_MMIOCLOSE,
+       W_MMIOREAD,
+       W_MMIOWRITE,
+       W_MMIOSEEK,
+       W_MMIOGETINFO,
+       W_MMIODESCEND,
+       W_MMIOASCEND,
+       W_MMIOCREATECHUNK,NE_APIS };
 typedef struct { const char *dll,*name; unsigned ordinal,bytes; } NEImport;
 extern const NEImport ne_imports[NE_APIS];
 typedef struct {
@@ -489,7 +607,7 @@ typedef struct {
 } NEFrame;
 typedef struct { uint16_t handle,sel,locks,flags; unsigned base,size; } NEBlock;
 typedef struct {
-    uint16_t pen,brush,bitmap,font,palette;
+    uint16_t pen,brush,bitmap,font,palette,owner;
     int16_t x,y,wx,wy,vx,vy,ww,wh,vw,vh,bx,by;
     int16_t map,rop,mode,poly,stretch,extra,align;
     unsigned fg,bg;
@@ -502,20 +620,37 @@ typedef struct {
 } WObject;
 typedef struct {
     unsigned base;
-    uint16_t sel,refs,used,pinned;
+    uint16_t sel,refs,used,pinned,data,heap,start,initializing,local_base;
+    NEBlock *local;
     char path[64];
     struct {uint16_t ordinal,ip;char name[32];} entry[16];
 } NELeaf;
-enum { NE_CHILDREN=12 };
-typedef struct {Box box;uint16_t id,checked,edit,hidden,style;char text[64];} WControl;
+enum { NE_CHILDREN=16, NE_MENU=88, NE_DCS=14, NE_CLASSES=12 };
+typedef struct {uint16_t id,flags,parent;char label[32];} WMenu;
+typedef struct {char name[32];uint8_t raw[26];} WClass;
+typedef struct {Box box;uint16_t id,checked,edit,hidden,style,cls,bars,style_hi;uint8_t extra[12];char text[64];} WControl;
+static inline Box control_client(const WControl *c) {
+    Box b=c->box;
+    if((c->bars&2)&&b.w>=12) b.w-=12;
+    if((c->bars&1)&&b.h>=12) b.h-=12;
+    return b;
+}
 typedef struct {
     char title[64],button[64];
     WControl control[NE_CHILDREN];
     Box window,child;
-    uint16_t visible,focus,children,menu,proc,proc_cs,disabled,runs,has_pixels;
+    uint16_t visible,focus,children,menu,proc,proc_cs,runs,has_pixels;
+    unsigned disabled;
     uint16_t end,result,depth,plain;
 } WModal;
 typedef struct {
+    struct {
+        char *text,*clip;
+        uint16_t owner,handle,len,limit,mark,pos,first,modified,undo,oldlen,oldmark,oldpos,oldmod;
+    } edit;
+    struct {unsigned ref;uint16_t msg,active,down;char query[64];Box box;} find;
+    unsigned font_request,time_reads,last_time;
+    uint16_t inactive,system_menu,erase,accept_files,common_error;
     WModal *dialogs;
     unsigned modal;
     NELeaf dll;
@@ -523,38 +658,41 @@ typedef struct {
     struct {char name[48];uint16_t id,atom,value;} props[12];
     unsigned active,nseg,fixups,calls,callbacks,paints,commands;
     NEImports imports,seen;
-    NESegment seg[NE_SEGMENTS];
+    NESegment *seg;
     unsigned stack,top,heap,arena,psp_base;
     uint16_t next_sel,nres;
-    struct { uint16_t type,id,sel,uses; unsigned base,size; } res[NE_RES];
+    struct NEResource { uint16_t type,id,sel,uses; unsigned base,size,offset,mutable_data; } *res;
     struct { uint16_t id,source,limit; } alias[16];
     uint8_t cls[90];
+    WClass classes[NE_CLASSES];
     struct {uint16_t resource,icon;} image[16];
-    unsigned beep;
+    unsigned beep,dialog_arg,paint_pending,resize_pending;
+    Box deferred[NE_CHILDREN];
+    uint16_t deferring,deferred_mask,show_mask,hide_mask;
     unsigned stamp[NE_EVENTS],message_time;
     uint16_t queue_limit,new_events;
     NEBlock global[NE_BLOCKS],local[NE_BLOCKS];
-    uint16_t lib_refs[5];
-    struct {char path[64],section[40],key[40],value[80];} profile[8];
+    uint16_t lib_refs[7];
     unsigned mode,error_mode,task,tasks,resource_names,resource_len;
     uint16_t menu,menu_count,menu_open,menu_created;
-    uint16_t opened,opener,clip_owner,format,clip_handle,caret,caret_shown,cw,ch,cx,cy,blink,swapped;
+    uint16_t opened,opener,clip_owner,format,clip_handle,text_copy,caret,caret_shown,cw,ch,cx,cy,blink,swapped;
     Box cursor_box;
     uint8_t keys[256],patterns[32][8];
     uint16_t version,yielded,locked,posted,priority,handles;
-    struct {uint16_t id,flags,parent;char label[32];} item[24];
-    unsigned time,deadline,interval,timer;
+    WMenu *item;
+    unsigned time,deadline,interval,timer,timer_proc;
     char path[40],class_name[32],title[64],button[64],text[80];
     uint16_t data,proc,proc_cs,id;
     Box window,child,normal;
-    WDC dc[5],saved[5];
-    uint16_t dc_live,dc_saved,has_pixels,runs;
+    WDC dc[NE_DCS],saved[NE_DCS];
+    uint16_t dc_live,dc_saved,has_pixels,runs,dc_refs[2];
     WObject objects[32];
     uint16_t clip_snapshot;
-    uint8_t *pixels;
+    uint8_t *pixels,*workspace;
+    unsigned workspace_size,spill,spill_bytes;
     Surface screen;
     struct {int16_t x,y; char text[80];} run[12];
-    unsigned style,extended,extra_size,focus,captured,disabled,children;
+    unsigned style,extended,extra_size,focus,captured,disabled,children,mouse_owner;
     uint8_t extra[64];
     WControl control[NE_CHILDREN];
     int mx,my,cursor,cursor_count,double_click,scroll[2][3];
@@ -562,6 +700,10 @@ typedef struct {
     int pressed,capture,dx,dy;
     unsigned head,used,depth,last_api;
     uint16_t event[NE_EVENTS],param[NE_EVENTS][4];
+    uint8_t priority_post[NE_EVENTS];
     NEFrame frame[4];
+    struct {RasterLine line;unsigned proc,arg;} dda[4];
+    uint16_t sound_open,alternate,client_button,client_stride;
 } NE;
+static inline int ne_pitch(const NE *n) {return n->client_stride?n->client_stride:64;}
 #endif

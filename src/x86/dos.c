@@ -41,6 +41,9 @@ int pc_open(PC *p,File *f,const char *path) {
 }
 void pc_close(PC *p) {
     for(int i=0;i<8;i++) close_file(p->files+i);
+    close_file(&p->media);
+    if(p->wave.playing&&p->wave.stop) p->wave.stop();
+    p->wave.playing=0;
 }
 static unsigned le(const uint8_t *b) { return b[0]+256u*b[1]; }
 static int load_image(PC *p,File *f,unsigned seg) {
@@ -111,9 +114,9 @@ int pc_load(PC *p,uint8_t *memory,unsigned capacity,Volume *v,int drive,unsigned
     wr(p,base-126,1);
     for(int i=0;i<100&&name[i];i++) wr(p,base-124+i,name[i]);
     unsigned n=0;
-    if(*args) wr(p,base+129+n++,' ');
+    if(*args&&!p->ne.active) wr(p,base+129+n++,' ');
     while(*args&&n<126) wr(p,base+129+n++,*args++);
-    wr(p,base+128,n);wr(p,base+129+n,13);
+    wr(p,base+128,n);wr(p,base+129+n,p->ne.active?0:13);
     putw16(p,0x413,p->capacity/1024);
     putw16(p,0x41a,0x1e);putw16(p,0x41c,0x1e);
     if(p->ne.active) {p->mouse_on=1;return 1;}
@@ -154,6 +157,9 @@ static int alloc_mem(PC *p,unsigned fn) {
 /* Restrict guest file creation to a fresh root TXT on the RAM scratch
    disk. Until explicit close, no directory entry or cluster is changed. */
 int pc_create_output(PC *p,const char *s) {
+    return pc_check_output(p,s,0,1);
+}
+int pc_check_output(PC *p,const char *s,unsigned size,int create) {
     int d=p->drive;
     if(s[0]&&s[1]==':') {d=upper(s[0])-'A';s+=2;}
     if(!ram_mode()||d!=EXCHANGE||p->out_name[0]) return 5;
@@ -161,15 +167,28 @@ int pc_create_output(PC *p,const char *s) {
     unsigned i=0;
     while(i<8&&((upper(s[i])>='A'&&upper(s[i])<='Z')||
         (s[i]>='0'&&s[i]<='9')||s[i]=='_')) i++;
-    if(!i||compare(s+i,".TXT")||!mount(p->vol+d,d)) return 5;
+    int bitmap=p->ne.active&&!compare(s+i,".BMP");
+    if(!i||(!bitmap&&compare(s+i,".TXT"))||!mount(p->vol+d,d)) return 5;
     File f;
     char path[16]="B:\\";
     for(unsigned j=0;j<i+5;j++) path[3+j]=s[j];
     int error=pc_open(p,&f,path);
     if(!error) close_file(&f);
-    if(error!=2) return 5;
+    if(error!=2||!p->vol[d].writable) return 5;
+    if(!fat_room(p->vol+d,size)) return 112;
+    if(!create) return 0;
+    if(bitmap&&!p->bitmap_stage) {
+        /* One reusable write buffer per graphics task. Not mapped to a
+           guest selector. Only charged when a BMP is actually created. */
+        unsigned start=p->ne.arena,end=start+65536;
+        if(!start||end>p->capacity) return 8;
+        for(unsigned j=0;j<NE_BLOCKS;j++)
+            if(p->ne.global[j].handle&&p->ne.global[j].base<end) return 8;
+        p->bitmap_stage=start;p->ne.arena=end;
+    }
+    p->out_pos=0;
     for(unsigned j=0;j<i+5;j++) p->out_name[j]=upper(s[j]);
-    p->out_drive=d;p->out_size=0;p->r[AX]=13;
+    p->out_drive=d;p->out_size=0;p->out_bitmap=bitmap;p->r[AX]=13;
     return 0;
 }
 static int matches(const char *pat,const char *name) {
@@ -250,10 +269,18 @@ static int service(PC *p,unsigned fn) {
     case 0x19:setlo(r,p->drive);break;
     case 0x1a:p->dta=a;break;
     case 0x25:putw16(p,4*sub,r[DX]);putw16(p,4*sub+2,p->s[DS]);break;
+    case 0x2a:{
+        /* Deterministic epoch, 1 January 1992 (Wednesday), until RTC sync.
+           A 32-bit millisecond counter spans fewer than 50 days. */
+        unsigned day=(p->ne.active?p->ne.time:p->ticks*55u)/86400000u;
+        r[CX]=1992;r[DX]=day<31?0x101+day:0x201+day-31;
+        setlo(r,(3+day)%7);break;
+    }
     case 0x2c:{
-        unsigned sec=p->ticks*55/1000;
+        unsigned ms=p->ne.active?p->ne.time:p->ticks*55u,sec=ms/1000;
+        if(p->ne.active) {p->ne.time_reads++;p->ne.last_time=ms;}
         r[CX]=((sec/3600%24)<<8)|(sec/60%60);
-        r[DX]=((sec%60)<<8)|(p->ticks*55/10%100);break;
+        r[DX]=((sec%60)<<8)|(ms/10%100);break;
     }
     case 0x2f:p->s[ES]=p->dta>>4;r[BX]=p->dta&15;break;
     case 0x30:r[AX]=5;r[BX]=0xff00;r[CX]=0;break;
@@ -273,6 +300,7 @@ static int service(PC *p,unsigned fn) {
     }
     case 0x3e:
         if(h==13&&p->out_name[0]) {
+            if(p->ne.active) return 5;
             const char *err=save_text(p->vol+p->out_drive,p->out_name,p->out_buf,p->out_size,0);
             p->out_name[0]=0;
             return err?5:0;
@@ -288,7 +316,7 @@ static int service(PC *p,unsigned fn) {
     }
     case 0x40:
         if(h==13&&p->out_name[0]) {
-            if(n>sizeof p->out_buf-p->out_size||a>p->capacity-n||n+r[DX]>65536) return 5;
+            if(p->ne.active||n>sizeof p->out_buf-p->out_size||a>p->capacity-n||n+r[DX]>65536) return 5;
             for(unsigned i=0;i<n;i++) p->out_buf[p->out_size++]=p->ram[a+i];
             r[AX]=n;break;
         }

@@ -1,13 +1,11 @@
 /* Rendering never writes back to the PC bus. A Surface holds Mac pixels. */
 #include "pc.h"
+#include "../platform/m68k/mono_bits.h"
 
-static const uint32_t rgb[16]={
-    0x000000,0x0000aa,0x00aa00,0x00aaaa,0xaa0000,0xaa00aa,0xaa5500,0xaaaaaa,
-    0x555555,0x5555ff,0x55ff55,0x55ffff,0xff5555,0xff55ff,0xffff55,0xffffff
-};
+#include "cga_palette.h"
 void pc_palette(PC *p,uint32_t *table,int enter) {
     for(int i=0;i<16;i++) {
-        if(enter) { p->saved[i]=table[i];table[i]=rgb[i]; }
+        if(enter) { p->saved[i]=table[i];table[i]=pc_rgb[i]; }
         else table[i]=p->saved[i];
     }
 }
@@ -34,6 +32,7 @@ static void text_line(PC *p,Surface *s,int row) {
             int invert=bg&&(!fg||bg>=fg);
             bg=invert?WHITE:INK;fg=invert?INK:WHITE;
         }
+        if(s->depth==8) {bg+=p->color_base;fg+=p->color_base;}
         fill(s,v,(Box){x,y,cw,ch},bg);
         if(!(attr&128)||!p->blink) label(s,v,x,y+(ch-7)/2,str,fg,1);
         if(cell==p->cursor&&!p->blink&&!(p->shape&0x2000))
@@ -81,7 +80,7 @@ static void graphics_line(PC *p,Surface *s,int y,int sy,int width) {
         int c=(line[b/8]>>(8-bits-b%8))&((1<<bits)-1);
         int index=enabled?color(p,c):0;
         int dx=x+v.x;
-        if(s->depth==8) row[dx]=index;
+        if(s->depth==8) row[dx]=p->color_base+index;
         else if(dark(index,x,y)) row[dx/8]|=128>>(dx&7);
         else row[dx/8]&=~(128>>(dx&7));
     }
@@ -124,7 +123,7 @@ Box pc_draw(PC *p,Surface *s) {
         for(int x=0;x<w;x++) p->mapping[x]=x*(width-1)/(w-1);
     }
     if(full&&width==320&&!txt&&s->depth==1) patterns(p);
-    if(full) fill(s,screen,screen,s->depth==1?INK:0);
+    if(full) fill(s,screen,screen,s->depth==1?INK:p->color_base);
     int top=h,last=-1;
     for(int y=0;y<(txt?25:h);y++) {
         int sy=txt||h==height?y:h>=height?y*height/h:y*(height-1)/(h-1);
@@ -150,25 +149,51 @@ static void centered(Surface *s,Box clip,Box r,const char *text,int color) {
 }
 void ne_client(NE *n,Surface *s,Box box) {
     if(!n->has_pixels) return;
+    int pitch=ne_pitch(n);
     Box clip=intersect(box,(Box){0,0,s->width,s->height});
-    if(s->depth==1&&!(box.x&7)&&box.x>=0&&box.y>=0&&clip.w==box.w&&clip.h==box.h&&box.w<=512&&box.h<=342) {
+    if(s->depth==1&&!(box.x&7)&&box.x>=0&&box.y>=0&&clip.w==box.w&&clip.h==box.h&&box.w<=8*pitch&&box.h<=342) {
         for(int y=0;y<box.h;y++) {
-            uint8_t *out=s->pixels+(y+box.y)*s->stride+box.x/8,*in=n->pixels+y*64;
+            uint8_t *out=s->pixels+(y+box.y)*s->stride+box.x/8,*in=n->pixels+y*pitch;
             for(int i=0;i<box.w/8;i++) out[i]=in[i];
             if(box.w&7) out[box.w/8]|=in[box.w/8]&(255u<<(8-(box.w&7)));
         }
         return;
     }
+#if WIN68K_BITS_MODE
+    /* The client is cleared before compositing. Keep frames, menu pixels
+       and partial edge bytes intact even when the window extends offscreen. */
+    if(s->depth==1&&s->stride>=(s->width+7)/8) {
+        clip=intersect(clip,(Box){box.x,box.y,8*pitch,342});
+        if(clip.w<=0||clip.h<=0) return;
+        for(int j=0;j<clip.h;j++) {
+            int y=j+clip.y;
+            mono_bits(s->pixels+y*s->stride,clip.x,
+                      n->pixels+(y-box.y)*pitch,clip.x-box.x,clip.w);
+        }
+        return;
+    }
+#endif
     for(int y=0;y<box.h&&y<342;y++) {
-        for(int x=0;x<box.w&&x<512;) {
+        for(int x=0;x<box.w&&x<8*pitch;) {
             int start=x;
-            while(x<box.w&&x<512&&(n->pixels[y*64+x/8]&(128>>(x&7)))) x++;
+            while(x<box.w&&x<8*pitch&&(n->pixels[y*pitch+x/8]&(128>>(x&7)))) x++;
             if(x>start) fill(s,clip,(Box){box.x+start,box.y+y,x-start,1},INK);
             x++;
         }
     }
 }
 void ne_menu(NE *n,Surface *s,Box clip) {
+    if(n->find.ref&&!n->modal) {
+        Box b=n->find.box;
+        clip=intersect(clip,n->window);
+        fill(s,clip,b,INK);fill(s,clip,(Box){b.x+1,b.y+1,258,58},WHITE);
+        fill(s,clip,(Box){b.x+2,b.y+2,256,12},INK);
+        label(s,clip,b.x+6,b.y+4,"Find",WHITE,1);
+        label(s,clip,b.x+6,b.y+20,"Find what:",INK,1);
+        label(s,intersect(clip,b),b.x+75,b.y+20,n->find.query,INK,1);
+        label(s,clip,b.x+100,b.y+40,"[Find Next]",INK,1);
+        label(s,clip,b.x+182,b.y+40,"[Cancel]",INK,1);
+    }
     if(n->caret_shown) {
         Box b=n->caret==1?(Box){n->window.x+4,n->window.y+20,0,0}:ne_control(n,n->caret-2);
         fill(s,clip,(Box){b.x+n->cx,b.y+n->cy,n->cw?n->cw:1,n->ch?n->ch:16},INK);
@@ -189,6 +214,43 @@ int ne_special(NE *n,unsigned i,Surface *s,Box clip) {
     unsigned style=c->style&15;
     const char *text=i?c->text:n->button;
     clip=intersect(clip,b);
+    if(!n->modal&&n->edit.owner==i+2&&n->edit.text) {
+        unsigned low=n->edit.pos,high=n->edit.mark;
+        if(low>high) {low=n->edit.mark;high=n->edit.pos;}
+        int x=b.x+2,y=b.y+2-10*n->edit.first;
+        fill(s,clip,b,WHITE);
+        for(unsigned k=0;k<=n->edit.len&&y<clip.y+clip.h;k++) {
+            char ch=n->edit.text[k];
+            if(y+10>clip.y&&x<clip.x+clip.w) {
+                int selected=k>=low&&k<high;
+                if(selected) fill(s,clip,(Box){x,y,6,10},INK);
+                if(low==high&&k==low&&n->focus==i+2&&!n->inactive)
+                    fill(s,clip,(Box){x-1,y,1,10},INK);
+                if(ch>=32) {char glyph[]={ch,0};label(s,clip,x,y,glyph,selected?WHITE:INK,1);}
+            }
+            if(ch=='\n') {y+=10;x=b.x+2;}
+            else if(ch!='\r') x+=ch=='\t'?24:6;
+        }
+        return 1;
+    }
+    if(c->edit==4) {
+        Box area=control_client(c);
+        for(int v=0;v<2;v++) if(c->bars&(1<<v)) {
+            Box bar=v?(Box){b.x+area.w,b.y,12,area.h}:(Box){b.x,b.y+area.h,area.w,12};
+            int span=(v?area.h:area.w)-36;
+            if(span<=0) continue;
+            fill(s,clip,bar,INK);
+            fill(s,clip,(Box){bar.x+1,bar.y+1,bar.w-2,bar.h-2},WHITE);
+            label(s,clip,bar.x+3,bar.y+2,v?"^":"<",INK,1);
+            label(s,clip,bar.x+bar.w-9,bar.y+bar.h-10,v?"v":">",INK,1);
+            int *r=n->scroll[v];
+            int pos=12;
+            if(span<=1024&&r[1]>r[0]&&r[2]>=r[0]&&r[2]<=r[1])
+                pos+=(r[2]-r[0])*span/(r[1]-r[0]);
+            fill(s,clip,(Box){bar.x+(v?2:pos),bar.y+(v?pos:2),v?8:12,v?12:8},INK);
+        }
+        return 1;
+    }
     if(c->edit==2) {
         if(style==3) return 1; /* Icon rendering is not available. */
         if(style==7||style==4) {fill(s,clip,b,INK);return 1;}
@@ -197,7 +259,8 @@ int ne_special(NE *n,unsigned i,Surface *s,Box clip) {
             char ch=text[k];
             if(!ch||ch=='\n'||ch=='\t') {
                 if(ch=='\t'&&j<61) {line[j++]=' ';line[j++]=' ';continue;}
-                line[j]=0;label(s,clip,b.x+1,y,line,INK,1);
+                int left=style==2?b.w-j*6-1:style==1?(b.w-j*6)/2:1;
+                line[j]=0;label(s,clip,b.x+left,y,line,INK,1);
                 if(!ch) break;
                 y+=10;j=0;
             } else if(ch!='\r'&&ch!='&'&&j<63) line[j++]=ch;

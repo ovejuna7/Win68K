@@ -24,8 +24,18 @@ Use a fresh checkout with no prior out directory, Windows installation, source C
 
 Run Win68K.cmd test-m89. This runs the host suite and QEMU differential test, the service table checks, DOS and Win16 tests on MAME, a fresh trial disk with Open Watcom samples, two simultaneous guests, desktop and storage tests, the evidence ledger checks, original-art checks and a complete game of Solitaire. Run builds in the same folder sequentially. Tests use disposable media and no physical devices. A trial program that reaches only its startup diagnostic does not count as a working application.
 
+## Integration and performance checks
+
+Run `Win68K.cmd test-m9` for the test-m89 phases and additional hardware and local checks. The optional Quadra 700 test needs the MAME macqd700 and adbmodem firmware sets under local/roms or a directory specified by WIN68K_QUADRA_ROMS. After test-m89, use the following command for the Quadra checks with shared fixtures only.
+
+```powershell
+python -I -B scripts/test_retail.py --quadra-roms local/roms --shared
+```
+
+The Quadra tests use 4 and 68 MiB. The SE/30 trials use 4 and 128 MiB. Optional retail checks require a separately prepared private manifest and matching inputs. Missing optional inputs produce skips. A skip carries no compatibility credit. Do not distribute local media or captures.
+
+For paired 68030 comparisons run `python -I -B scripts/bench_rows.py` for packed rows. Add `--glyph` for text or `--bits` for unaligned transfers. Compare optimized C with the corresponding assembly on the same machine, using identical workloads. Keep application timing separate from the primitive benchmark.
+
 ## Interpreting the results
 
-The inventory is out/m82/wine-ledger.csv. It includes 1,425 numeric entries across the three pinned Wine files, including later interfaces, constants and stubs. It is not a Windows 3.1 feature count. The interface checker verifies names, ordinals and total cleanup for 478 of 481 current bindings. The remaining three are Wine stubs. The tests separately check argument order, return values, clipping, selector access, stack preservation, display output and callbacks on exercised paths. Partial evidence is not certification of a whole API.
-
-The optional benchmark commands referencing earlier private archives are for historical comparisons only. They are not prerequisites for test-m89.
+The inventory in out/m82/wine-ledger.csv includes 1,425 numbered Wine entries across KERNEL, USER and GDI. Alpha11 recorded 535 bindings, including 486 with partial behavior evidence and 49 diagnostic entries. No API is certified complete. Auxiliary services and declarations without signature evidence require separate tests. A matching import or successful launch alone cannot establish behavior.

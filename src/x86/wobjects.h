@@ -69,12 +69,17 @@ static unsigned object_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         if(type==BITMAP&&farval(p,b+10)) {
             unsigned bits=ptr(p,b+10,obj->bytes,0);
             if(!bits) {*obj=(WObject){0};return 0;}
-            move_bytes(n->pixels+obj->base,p->ram+bits,obj->bytes);
+            move_bytes(bitmap_data(n,obj->base),p->ram+bits,obj->bytes);
         }
         memcpy(p->attributes[id-0x200],p->ram+b,size);
         return id;
     }
     case W_GETOBJECT:{
+        if(h>=0x600&&h<0x603&&p->entries[h-0x600]) {
+            if(!farval(p,a)) return 2;
+            if(word(p,a+4)<2||!(b=ptr(p,a,2,1))) return 0;
+            putw16(p,b,p->entries[h-0x600]);return 2;
+        }
         if(!o||!o->type) return 0;
         unsigned size=o->type==BITMAP?14:o->type==PEN?10:o->type==BRUSH?8:o->type==FONT?50:0;
         if(!size||word(p,a+4)<size) return 0;
@@ -97,8 +102,8 @@ static unsigned object_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         unsigned size=farval(p,a+4);
         if(size>o->bytes) size=o->bytes;
         b=ptr(p,a,size,api==W_GETBITMAPBITS);if(!b) return 0;
-        if(api==W_GETBITMAPBITS) move_bytes(p->ram+b,n->pixels+o->base,size);
-        else move_bytes(n->pixels+o->base,p->ram+b,size);
+        if(api==W_GETBITMAPBITS) move_bytes(p->ram+b,bitmap_data(n,o->base),size);
+        else move_bytes(bitmap_data(n,o->base),p->ram+b,size);
         return size;
     }
     case W_GETBITMAPDIMENSION:case W_GETBITMAPDIMENSIONEX:case W_SETBITMAPDIMENSION:case W_SETBITMAPDIMENSIONEX:{
@@ -114,7 +119,7 @@ static unsigned object_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         if(!o||o->type!=BITMAP||o->box.w<8||o->box.h<8) return 0;
         unsigned id=create_object(n,(WObject){.type=BRUSH,.hatch=7});
         if(!id) return 0;
-        for(int j=0;j<8;j++) n->patterns[id-0x200][j]=n->pixels[o->base+j*((o->box.w+15)/16)*2];
+        for(int j=0;j<8;j++) n->patterns[id-0x200][j]=bitmap_data(n,o->base)[j*((o->box.w+15)/16)*2];
         return id;
     }
     case W_COMBINERGN:{
@@ -216,7 +221,7 @@ static unsigned palette_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
     if(slot>=3||!p->entries[slot]) return 0;
     uint8_t *data=p->palette_data[slot];
     if(api==W_DELETEOBJECT) {
-        for(unsigned i=0;i<5;i++) if(((n->dc_live>>i&1)&&n->dc[i].palette==h)||
+        for(unsigned i=0;i<NE_DCS;i++) if(((n->dc_live>>i&1)&&n->dc[i].palette==h)||
             ((n->dc_saved>>i&1)&&n->saved[i].palette==h)) return 0;
         p->entries[slot]=0;return 1;
     }
@@ -261,9 +266,10 @@ static unsigned polygon_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
     if(!b) return 0;
     for(unsigned g=0;g<groups;g++) {
         unsigned k=sizes?word(p,sizes+2*g):count;
-        int x[129],y[129],hits[128],top=342,bottom=0;
+        int x[129],y[129],hits[128],top=1024,bottom=0;
+        int dx=d->vx-d->wx,dy=d->vy-d->wy;
         for(unsigned j=0;j<k;j++,b+=4) {
-            x[j]=(int16_t)word(p,b);y[j]=(int16_t)word(p,b+2);
+            x[j]=(int16_t)word(p,b)+dx;y[j]=(int16_t)word(p,b+2)+dy;
             if(x[j]<-4096||x[j]>4096||y[j]<-4096||y[j]>4096) return 0;
             top=smaller(top,y[j]);bottom=larger(bottom,y[j]);
         }
@@ -280,7 +286,7 @@ static unsigned polygon_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
                 for(int col=larger(0,hits[i-1]);col<smaller(hits[i],device(n,d).w);col++)
                     pixel(n,d,col,row,pattern(n,d->brush,col,row));
         }
-        for(unsigned j=0;j<k;j++) draw_line(n,d,x[j],y[j],x[j+1],y[j+1]);
+        for(unsigned j=0;j<k;j++) draw_line(n,d,x[j]-dx,y[j]-dy,x[j+1]-dx,y[j+1]-dy);
     }
     return 1;
 }
@@ -291,18 +297,55 @@ static int dib_header(PC *p,unsigned base,unsigned w,unsigned h) {
     return base&&farval(p,base)==40&&farval(p,base+4)==w&&farval(p,base+8)==h&&
         w&&h&&w<=1024&&h<=1024&&word(p,base+12)==1&&word(p,base+14)==1&&!farval(p,base+16);
 }
-static void dib_rows(PC *p,WObject *o,unsigned colors,unsigned bits,unsigned first,unsigned count,int get) {
+static void dib_rows(PC *p,WObject *o,unsigned invert,unsigned bits,unsigned first,unsigned count,int get) {
     unsigned w=o->box.w,stride=((w+31)/32)*4,row=((w+15)/16)*2;
-    int invert=dark(farval(p,colors))?255:0;
+    invert=invert?255:0;
     for(unsigned j=0;j<count;j++) {
         uint8_t *data=p->ram+bits+j*stride;
-        uint8_t *pixels=p->ne.pixels+o->base+(o->box.h-1-first-j)*row;
+        uint8_t *pixels=bitmap_data(&p->ne,o->base)+(o->box.h-1-first-j)*row;
         if(get) memset(data,0,stride);
         for(unsigned i=0;i<(w+7)/8;i++) {
             if(get) data[i]=pixels[i]^invert;
             else pixels[i]=data[i]^invert;
         }
     }
+}
+/* Convert a checked, bottom-up indexed DIB band to the current device. */
+static void indexed_band(NE *n,WDC *dc,Box dst,const uint8_t *bits,unsigned stride,
+                         unsigned depth,const uint8_t *palette,unsigned entry_bytes,unsigned x,unsigned y) {
+    Box clip=intersect(intersect(dst,dc->clip),device(n,dc));
+    unsigned mask=(1u<<depth)-1;
+    for(int row=0;row<clip.h;row++) {
+        const uint8_t *src=bits+(y-(clip.y-dst.y+row))*stride;
+        for(int col=0;col<clip.w;col++) {
+            unsigned bit=(x+clip.x-dst.x+col)*depth;
+            unsigned index=(src[bit/8]>>(8-depth-(bit&7)))&mask;
+            const uint8_t *rgb=palette+index*entry_bytes;
+            pixel(n,dc,clip.x+col,clip.y+row,rgb[0]+2*rgb[1]+rgb[2]<512);
+        }
+    }
+}
+static unsigned dib_device(PC *p,unsigned a) {
+    NE *n=&p->ne;
+    WDC *d=lookup_dc(n,word(p,a+26));
+    unsigned info=farval(p,a+2),head=mapped(p,info,40,0);
+    if(!d||d==n->dc+1||word(p,a)||!head||farval(p,head)!=40||
+       word(p,head+12)!=1||farval(p,head+16)) return 0;
+    unsigned w=farval(p,head+4),h=farval(p,head+8),depth=word(p,head+14);
+    if(!w||!h||w>32767||h>32767||(depth!=1&&depth!=4&&depth!=8)) return 0;
+    unsigned colors=1u<<depth,stride=(w*depth+31)/32*4;
+    if(!mapped(p,info,40+4*colors,0)||(farval(p,head+32)&&farval(p,head+32)!=colors)) return 0;
+    unsigned count=word(p,a+10),first=word(p,a+12),y=word(p,a+14),x=word(p,a+16);
+    unsigned height=word(p,a+18),width=word(p,a+20);
+    if(!count||first+count>h||x+width>w||y+height>h||!width||!height) return 0;
+    unsigned bits=mapped(p,farval(p,a+6),count*stride,0);
+    if(!bits) return 0;
+    unsigned bottom=larger(first,y),top=smaller(first+count,y+height);
+    if(bottom>=top) return 0;
+    Box out={(int16_t)word(p,a+24)+d->vx-d->wx,(int16_t)word(p,a+22)+d->vy-d->wy+(int)(y+height-top),
+             width,top-bottom};
+    indexed_band(n,d,out,p->ram+bits,stride,depth,p->ram+head+40,4,x,top-first-1);
+    return top-bottom;
 }
 static unsigned dib_call(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;
@@ -311,7 +354,9 @@ static unsigned dib_call(PC *p,unsigned api,unsigned a) {
         WObject *o=object(n,word(p,a+14));
         unsigned count=word(p,a+10),first=word(p,a+12);
         int get=api==W_GETDIBITS;
-        if(!o||o->type!=BITMAP||word(p,a)||!lookup_dc(n,word(p,a+16))) return 0;
+        unsigned indexed=word(p,a);
+        WDC *dc=lookup_dc(n,word(p,a+16));
+        if(!o||o->type!=BITMAP||indexed>1||(indexed&&get)||!dc) return 0;
         unsigned w=o->box.w,h=o->box.h,stride=((w+31)/32)*4;
         if(first>=h||!count) return 0;
         if(count>h-first) count=h-first;
@@ -323,21 +368,52 @@ static unsigned dib_call(PC *p,unsigned api,unsigned a) {
             putw16(p,info+12,1);putw16(p,info+14,1);putw16(p,info+20,stride*h);
             return h;
         }
-        if(!mapped(p,farval(p,a+2),48,get)||!dib_header(p,info,w,h)) return 0;
+        if(!mapped(p,farval(p,a+2),indexed?44:48,get)||!dib_header(p,info,w,h)) return 0;
         if(get) {
             memset(p->ram+info+40,0,8);memset(p->ram+info+44,255,3);
             if(!farval(p,a+6)) return h;
         }
         bits=mapped(p,farval(p,a+6),stride*count,get);
         if(!bits) return 0;
-        dib_rows(p,o,info+40,bits,first,count,get);
+        int invert=dark(farval(p,info+40));
+        if(indexed) {
+            unsigned pal=dc->palette-0x600,indices[2]={word(p,info+40),word(p,info+42)};
+            if(pal>=3||indices[0]>=p->entries[pal]||indices[1]>=p->entries[pal]) return 0;
+            int shade[2];
+            for(int i=0;i<2;i++) {
+                uint8_t *rgb=p->palette_data[pal]+4*indices[i];
+                shade[i]=dark(rgb[0]|rgb[1]<<8|rgb[2]<<16);
+            }
+            if(shade[0]==shade[1]) {
+                for(unsigned j=0;j<count;j++)
+                    memset(bitmap_data(n,o->base)+(h-first-j-1)*((w+15)/16*2),shade[0]?255:0,(w+7)/8);
+                return count;
+            }
+            invert=shade[0];
+        }
+        dib_rows(p,o,invert,bits,first,count,get);
         return count;
     }
     int init=1;
     if(api==W_LOADBITMAP) {
         unsigned r=find_res(p,2,farval(p,a));
         if(!r||n->res[r-1].size<48) return 0;
-        info=header=n->res[r-1].base;size=n->res[r-1].size;
+        info=header=ne_materialize(p,r-1);size=n->res[r-1].size;
+        if(!header) return 0;
+        /* BITMAPCOREHEADER uses 16-bit dimensions and RGB triples. */
+        if(farval(p,header)==12) {
+            unsigned width=word(p,header+4),height=word(p,header+6),depth=word(p,header+10);
+            if(word(p,header+8)!=1||!width||!height||width>1024||height>1024||
+               (depth!=1&&depth!=4&&depth!=8)) return 0;
+            unsigned data=12+3*(1u<<depth),stride=((width*depth+31)/32)*4;
+            if(data+stride*height>size) return 0;
+            Box box={0,0,width,height};
+            unsigned id=create_object(n,(WObject){.type=BITMAP,.box=box});
+            if(!id) return 0;
+            WDC dc=default_dc();dc.bitmap=id;dc.clip=box;
+            indexed_band(n,&dc,box,p->ram+header+data,stride,depth,p->ram+header+12,3,0,height-1);
+            return id;
+        }
     } else if(api==W_CREATEDIBPATTERNBRUSH) {
         if(word(p,a)) return 0;
         info=header=ne_map(p,word(p,a+2),0,48,0);
@@ -349,6 +425,30 @@ static unsigned dib_call(PC *p,unsigned api,unsigned a) {
     }
     if(!header) return 0;
     unsigned w=farval(p,header+4),h=farval(p,header+8);
+    unsigned depth=word(p,header+14);
+    if((depth==4||depth==8)&&init&&(api==W_CREATEDIBITMAP||api==W_LOADBITMAP)) {
+        unsigned colors=1u<<depth,table=40+colors*4;
+        if(!info||!w||!h||w>1024||h>1024||farval(p,header)!=40||
+           word(p,header+12)!=1||farval(p,header+16)||farval(p,info)!=40||
+           farval(p,info+4)!=w||farval(p,info+8)!=h||word(p,info+12)!=1||
+           word(p,info+14)!=depth||farval(p,info+16)||
+           (farval(p,info+32)&&farval(p,info+32)!=colors)) return 0;
+        unsigned stride=((w*depth+31)/32)*4;
+        if(api==W_LOADBITMAP) {
+            if(size<table+stride*h) return 0;
+            bits=header+table;
+        } else {
+            if(!mapped(p,farval(p,a+2),table,0)) return 0;
+            bits=mapped(p,farval(p,a+6),stride*h,0);
+            if(!bits) return 0;
+        }
+        Box box={0,0,w,h};
+        unsigned id=create_object(n,(WObject){.type=BITMAP,.box=box});
+        if(!id) return 0;
+        WDC dc=default_dc();dc.bitmap=id;dc.clip=box;
+        indexed_band(n,&dc,box,p->ram+bits,stride,depth,p->ram+info+40,4,0,h-1);
+        return id;
+    }
     if(!dib_header(p,header,w,h)) return 0;
     unsigned span=((w+31)/32)*4*h;
     if(init) {
@@ -365,6 +465,6 @@ static unsigned dib_call(PC *p,unsigned api,unsigned a) {
         return id;
     }
     unsigned id=create_object(n,(WObject){.type=BITMAP,.box={0,0,w,h}});
-    if(id&&init) dib_rows(p,object(n,id),info+40,bits,0,h,0);
+    if(id&&init) dib_rows(p,object(n,id),dark(farval(p,info+40)),bits,0,h,0);
     return id;
 }

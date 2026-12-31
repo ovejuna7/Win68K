@@ -502,10 +502,17 @@ void pm_init(Display *d,Surface *scene) {
     for(int i=0;i<20;i++) if(disk_io(1,256+i,art+512*i,0)) ok=0;
     pm.resources=ok&&art[0]=='P'&&art[1]=='M'&&art[2]=='3'&&art[3]=='1';
     if(pm.resources) {
-        static uint8_t logo[43*512];
-        for(int i=0;i<43;i++) if(disk_io(1,276+i,logo+512*i,0)) ok=0;
+        /* The scene stays off screen until all 43 reads succeed. */
+        uint8_t sector[512];
+        for(int i=0;i<43;i++) {
+            if(disk_io(1,276+i,sector,0)) {ok=0;break;}
+            for(int j=0;j<(i==42?384:512);j++) {
+                int off=512*i+j;
+                if(scene->depth==1) scene->pixels[off]=sector[j];
+                else for(int b=0;b<8;b++) scene->pixels[8*off+b]=(sector[j]&(128>>b))?INK:WHITE;
+            }
+        }
         if(ok) {
-            for(int i=0;i<21888;i++) scene->pixels[i]=logo[i];
             present(d,*scene,(Box){0,0,512,342},0,0,0,(Box){0});
             until=rom_ticks()+92;
             *(volatile unsigned *)0xf0000=0x5736384c;

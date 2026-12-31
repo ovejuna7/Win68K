@@ -475,7 +475,126 @@ const NEImport ne_imports[NE_APIS]={
     {"USER","LOADMENUINDIRECT",220,4},
     {"USER","MAPDIALOGRECT",103,6},
     {"USER","MESSAGEBEEP",104,2},
-    {"USER","REDRAWWINDOW",290,10}
+    {"USER","REDRAWWINDOW",290,10},
+    {"KERNEL","DOS3CALL",102,0},
+    {"USER","SETACTIVEWINDOW",59,2},
+    {"USER","GETLASTACTIVEPOPUP",287,2},
+    {"SHELL","SHELLABOUT",22,12},
+    {"COMMDLG","CHOOSEFONT",15,4},
+    {"USER","BRINGWINDOWTOTOP",45,2},
+    {"KERNEL","FATALEXIT",1,2},
+    {"KERNEL","FATALAPPEXIT",137,6},
+    {"KERNEL","LOCKSEGMENT",23,2},
+    {"KERNEL","UNLOCKSEGMENT",24,2},
+    {"USER","WINHELP",171,12},
+    {"KERNEL","OPENFILE",74,10},
+    {"USER","CREATEDIALOG",89,12},
+    {"USER","ISDIALOGMESSAGE",90,6},
+    {"GDI","ESCAPE",38,14},
+    {"GDI","CREATEDC",53,16},
+    {"COMMDLG","GETOPENFILENAME",1,4},
+    {"COMMDLG","GETSAVEFILENAME",2,4},
+    {"COMMDLG","FINDTEXT",11,4},
+    {"COMMDLG","PRINTDLG",20,4},
+    {"COMMDLG","COMMDLGEXTENDEDERROR",26,0},
+    {"KEYBOARD","ANSITOOEM",5,8},
+    {"KEYBOARD","OEMTOANSI",6,8},
+    {"SHELL","DRAGACCEPTFILES",9,4},
+    {"SHELL","DRAGQUERYFILE",11,10},
+    {"SHELL","DRAGFINISH",12,2},
+    {"GDI","LINEDDA",100,16},
+    {"GDI","SETDIBITSTODEVICE",443,28},
+    {"SOUND","OPENSOUND",1,0},
+    {"SOUND","CLOSESOUND",2,0},
+    {"SOUND","SETVOICENOTE",4,8},
+    {"SOUND","SETVOICEACCENT",5,10},
+    {"SOUND","STARTSOUND",9,0},
+    {"SOUND","STOPSOUND",10,0},
+    {"WIN87EM","_FPMATH",1,0},
+    {"GDI","PLAYMETAFILE",123,4},
+    {"GDI","CREATEMETAFILE",125,4},
+    {"GDI","CLOSEMETAFILE",126,2},
+    {"GDI","CREATEIC",153,16},
+    {"GDI","EXCLUDECLIPRECT",21,10},
+    {"GDI","GETCHARABCWIDTHS",307,10},
+    {"GDI","UPDATECOLORS",366,2},
+    {"GDI","EXTFLOODFILL",372,12},
+    {"GDI","STRETCHDIBITS",439,32},
+    {"GDI","CREATEPOLYGONRGN",63,8},
+    {"GDI","ENUMOBJECTS",71,12},
+    {"KERNEL","GLOBALNOTIFY",154,4},
+    {"KERNEL","GETTEMPFILENAME",97,12},
+    {"KERNEL","GLOBALLRUNEWEST",164,2},
+    {"KERNEL","GETTEMPDRIVE",92,2},
+    {"USER","GETMESSAGEEXTRAINFO",288,0},
+    {"USER","SCROLLWINDOW",61,14},
+    {"SHELL","REGCREATEKEY",2,12},
+    {"SHELL","REGCLOSEKEY",3,4},
+    {"SHELL","REGSETVALUE",5,20},
+    {"SHELL","REGQUERYVALUE",6,16},
+    {"OLESVR","OLEREGISTERSERVER",2,16},
+    {"OLESVR","OLEREVOKESERVER",3,4},
+    {"OLESVR","OLEBLOCKSERVER",4,4},
+    {"OLESVR","OLEUNBLOCKSERVER",5,8},
+    {"OLESVR","OLEREGISTERSERVERDOC",6,16},
+    {"OLESVR","OLEREVOKESERVERDOC",7,4},
+    {"OLESVR","OLERENAMESERVERDOC",8,8},
+    {"OLESVR","OLESAVEDSERVERDOC",10,4},
+    {"GDI","DELETEMETAFILE",127,2},
+    {"GDI","GETSYSTEMPALETTEUSE",374,2},
+    {"GDI","GETSYSTEMPALETTEENTRIES",375,10},
+    {"USER","SETWINDOWSHOOK",121,6},
+    {"USER","GRAYSTRING",185,22},
+    {"USER","SETPARENT",233,4},
+    {"USER","UNHOOKWINDOWSHOOK",234,6},
+    {"USER","DEFHOOKPROC",235,12},
+    {"USER","CREATEDIALOGPARAM",241,16},
+    {"USER","OPENDRIVER",252,12},
+    {"USER","CLOSEDRIVER",253,10},
+    {"USER","BEGINDEFERWINDOWPOS",259,2},
+    {"USER","DEFERWINDOWPOS",260,16},
+    {"USER","ENDDEFERWINDOWPOS",261,2},
+    {"USER","SETWINDOWSHOOKEX",291,10},
+    {"USER","UNHOOKWINDOWSHOOKEX",292,4},
+    {"USER","CALLNEXTHOOKEX",293,12},
+    {"USER","DEFDLGPROC",308,10},
+    {"USER","SYSTEMPARAMETERSINFO",483,10},
+    {"USER","WNETGETCONNECTION",512,12},
+    {"USER","DRAWICON",84,8},
+    {"KEYBOARD","VKKEYSCAN",129,2},
+    {"MMSYSTEM","SNDPLAYSOUND",2,6},
+    {"MMSYSTEM","MIDIOUTGETNUMDEVS",201,0},
+    {"MMSYSTEM","MIDIINGETNUMDEVS",301,0},
+    {"MMSYSTEM","AUXGETNUMDEVS",350,0},
+    {"MMSYSTEM","WAVEOUTGETNUMDEVS",401,0},
+    {"MMSYSTEM","WAVEOUTOPEN",404,22},
+    {"MMSYSTEM","WAVEOUTCLOSE",405,2},
+    {"MMSYSTEM","WAVEOUTPREPAREHEADER",406,8},
+    {"MMSYSTEM","WAVEOUTUNPREPAREHEADER",407,8},
+    {"MMSYSTEM","WAVEOUTWRITE",408,8},
+    {"MMSYSTEM","WAVEOUTRESET",411,2},
+    {"MMSYSTEM","WAVEOUTGETPOSITION",412,8},
+    {"MMSYSTEM","WAVEINGETNUMDEVS",501,0},
+    {"MMSYSTEM","WAVEINOPEN",504,22},
+    {"MMSYSTEM","WAVEINCLOSE",505,2},
+    {"MMSYSTEM","WAVEINPREPAREHEADER",506,8},
+    {"MMSYSTEM","WAVEINUNPREPAREHEADER",507,8},
+    {"MMSYSTEM","WAVEINADDBUFFER",508,8},
+    {"MMSYSTEM","WAVEINSTART",509,2},
+    {"MMSYSTEM","WAVEINRESET",511,2},
+    {"MMSYSTEM","WAVEINGETPOSITION",512,8},
+    {"MMSYSTEM","MCISENDCOMMAND",701,12},
+    {"MMSYSTEM","MCISENDSTRING",702,12},
+    {"MMSYSTEM","MCIGETERRORSTRING",706,10},
+    {"MMSYSTEM","MMIOOPEN",1210,12},
+    {"MMSYSTEM","MMIOCLOSE",1211,4},
+    {"MMSYSTEM","MMIOREAD",1212,10},
+    {"MMSYSTEM","MMIOWRITE",1213,10},
+    {"MMSYSTEM","MMIOSEEK",1214,8},
+    {"MMSYSTEM","MMIOGETINFO",1215,8},
+    {"MMSYSTEM","MMIODESCEND",1223,12},
+    {"MMSYSTEM","MMIOASCEND",1224,8},
+    {"MMSYSTEM","MMIOCREATECHUNK",1225,8}
 };
 _Static_assert((int)NE_APIS<=NE_LIMIT && (int)NE_LIMIT<NE_RETURN,"gate space");
 enum { WM_CREATE=1,WM_DESTROY=2,WM_PAINT=15,WM_CLOSE=16,WM_QUIT=18,WM_COMMAND=273,
@@ -530,12 +649,22 @@ static void callback(PC *p,unsigned msg,unsigned wp,unsigned low,unsigned high,u
 #include "wkernel.h"
 #include "wuser.h"
 #include "wgdi.h"
+#ifdef WIN68K_BITS_BENCH
+#include "../../tests/bits_bench.h"
+#elif defined(WIN68K_GLYPH_BENCH)
+#include "../../tests/glyph_bench.h"
+#elif defined(WIN68K_ROW_BENCH)
+#include "../../tests/row_bench.h"
+#endif
 #include "wqueue.h"
 #include "wstrings.h"
+#include "wedit.h"
 #include "wextras.h"
+static WClass *other_class(NE *,const char *);
 #include "wdialog.h"
 #include "wobjects.h"
 #include "wlayout.h"
+#include "wmedia.h"
 static void show_state(NE *n,unsigned cmd) {
     if(cmd==2||cmd==6||cmd==7) n->mode=2;
     else if(cmd==3) {
@@ -547,15 +676,93 @@ static void show_state(NE *n,unsigned cmd) {
     }
     n->visible=!!cmd;n->dirty=1;
 }
+/* The line iterator is also used for native line drawing. Win16 callbacks
+   receive signed x and y, followed by the original opaque DWORD. */
+static void next_point(PC *p) {
+    NE *n=&p->ne;
+    unsigned level=n->depth;
+    RasterLine *r=&n->dda[level].line;
+    if(r->x==r->u&&r->y==r->v) {p->r[AX]=1;p->r[DX]=0;return;}
+    unsigned sp=p->r[SP],proc=n->dda[level].proc,arg=n->dda[level].arg;
+    if(sp<n->stack+12||!executable_address(p,proc>>16,(uint16_t)proc)) {
+        fault(p,BAD_MEM,sp);return;
+    }
+    unsigned b=ne_address(p,n->data,sp-12,12,1);
+    if(!b) return;
+    NEFrame *f=n->frame+n->depth++;
+    *f=(NEFrame){p->s[CS],p->ip,sp,sp,p->s[DS],p->s[ES],p->r[AX],p->r[DX],3};
+    putw16(p,b,NE_RETURN);putw16(p,b+2,NE_GATE);
+    putw16(p,b+4,arg);putw16(p,b+6,arg>>16);
+    putw16(p,b+8,r->y);putw16(p,b+10,r->x);
+    line_step(r);
+    p->r[SP]=sp-12;p->s[DS]=n->data;
+    p->s[CS]=proc>>16;p->ip=(uint16_t)proc;n->callbacks++;
+}
+static WClass *other_class(NE *n,const char *name) {
+    for(unsigned j=0;j<NE_CLASSES;j++)
+        if(!compare(name,n->classes[j].name)) return n->classes+j;
+    return 0;
+}
+/* Each control gets a transient CREATESTRUCT, with its declared text
+   and style, before the owner receives WM_INITDIALOG. */
+static void init_next(PC *p,unsigned i) {
+    NE *n=&p->ne;
+    while(i<n->children&&!custom_child(n,BUTTON+i)) i++;
+    if(i==n->children) {
+        callback(p,0x110,n->focus,n->dialog_arg,n->dialog_arg>>16,0);
+        return;
+    }
+    WControl *c=n->control+i;
+    WClass *cls=n->classes+c->cls;
+    unsigned sel=cls->raw[4]+256u*cls->raw[5],ip=cls->raw[2]+256u*cls->raw[3];
+    unsigned sp=p->r[SP];
+    if(sp<n->stack+144||!executable_address(p,sel,ip)) {fault(p,BAD_MEM,sp);return;}
+    unsigned pos=ne_address(p,n->data,sp-130,130,1);
+    if(!pos) return;
+    memset(p->ram+pos,0,130);
+    putw16(p,pos+4,n->data);putw16(p,pos+6,c->id);putw16(p,pos+8,WINDOW);
+    putw16(p,pos+10,c->box.h);putw16(p,pos+12,c->box.w);
+    putw16(p,pos+14,c->box.y);putw16(p,pos+16,c->box.x);
+    putw16(p,pos+18,c->style);putw16(p,pos+20,c->style_hi);
+    putw16(p,pos+22,sp-96);putw16(p,pos+24,n->data);
+    putw16(p,pos+26,sp-32);putw16(p,pos+28,n->data);
+    memcpy(p->ram+pos+34,window_text(n,BUTTON+i),64);
+    memcpy(p->ram+pos+98,cls->name,32);
+    p->r[SP]=sp-130;
+    callback(p,WM_CREATE,0,sp-130,n->data,0);
+    if(p->stop) return;
+    putw16(p,pos-2,BUTTON+i);
+    p->s[CS]=sel;p->ip=ip;
+    n->frame[n->depth-1].restore=sp;
+    n->frame[n->depth-1].send=5+i;
+}
 static void gate(PC *p) {
     NE *n=&p->ne;
     unsigned api=p->ip,sp=p->r[SP],a=ne_address(p,n->data,sp,0,1);
     if(!a) return;
+    if(api==NE_DLL_INIT&&n->dll.initializing&&n->depth==1&&sp+4==n->top-4&&
+       word(p,a+2)==n->dll.sel&&executable_address(p,n->dll.sel,word(p,a))) {
+        p->s[CS]=n->dll.sel;p->ip=word(p,a);p->r[SP]=sp+4;
+        p->r[AX]=0;p->flags|=ZF;
+        return;
+    }
     if(api==NE_RETURN&&n->depth) {
         NEFrame *f=&n->frame[--n->depth];
         if(f->sp!=sp) {fault(p,BAD_MEM,sp);return;}
         p->s[CS]=f->cs;p->ip=f->ip;p->r[SP]=f->restore;
         p->s[ES]=f->es;p->s[DS]=f->ds;if(!f->send) {p->r[AX]=f->ax;p->r[DX]=f->dx;}
+        if(f->send>=5) {
+            if(p->r[AX]==65535) {fault(p,BAD_API,241);return;}
+            p->r[AX]=f->ax;p->r[DX]=f->dx;
+            init_next(p,f->send-4);return;
+        }
+        if(f->send==4) {
+            n->dll.initializing=0;
+            if(!p->r[AX]) {fault(p,LOAD_ERROR,11);return;}
+            for(unsigned i=0;i<8;i++) if(i!=SP) p->r[i]=0;
+            p->flags=0x202;return;
+        }
+        if(f->send==3) {next_point(p);return;}
         if(f->send==2&&n->modal) {
             if(n->dialogs[n->modal-1].end) modal_restore(p);
             else p->waiting=1;
@@ -566,9 +773,22 @@ static void gate(PC *p) {
     const NEImport *entry=ne_imports+api;
     unsigned bytes=entry->bytes;
     if(sp+4+(api==FORMAT?8:bytes)>n->top||!ne_address(p,n->data,sp,4+(api==FORMAT?8:bytes),0)) {fault(p,BAD_MEM,sp);return;}
+    if((api==GET_MESSAGE||api==W_PEEKMESSAGE)&&!n->used&&!n->modal&&n->visible&&n->resize_pending) {
+        for(unsigned j=0;j<n->children;j++) if(n->resize_pending>>j&1) {
+            Box b=control_client(n->control+j);
+            if(post(p,BUTTON+j,5,0,b.w,b.h)) n->resize_pending&=~(1u<<j);
+            break;
+        }
+    }
+    if((api==GET_MESSAGE||api==W_PEEKMESSAGE)&&!n->used&&!n->modal&&n->visible&&n->paint_pending) {
+        for(unsigned j=0;j<n->children;j++) if(n->paint_pending>>j&1) {
+            if(post(p,BUTTON+j,WM_PAINT,0,0,0)) n->paint_pending&=~(1u<<j);
+            break;
+        }
+    }
     if(api==GET_MESSAGE&&find_event(n,word(p,a+8),word(p,a+6),word(p,a+4))==n->used&&!n->quit) {p->waiting=1;return;}
     n->last_api=api;n->calls++;ne_bind(&n->seen,api);
-    unsigned ret=word(p,a),cs=word(p,a+2),result=1,v=0,msg=0,wp=0,l=0,h=0;
+    unsigned ret=word(p,a),cs=word(p,a+2),result=1,v=0,msg=0,wp=0,l=0,h=0,receiver=WINDOW;
     if(!executable_address(p,cs,ret)) return;
     a+=4;
     #define ARG(i) word(p,a+(i))
@@ -604,13 +824,13 @@ static void gate(PC *p) {
     else switch(api) {
     case W_ALLOCSELECTOR:case W_FREESELECTOR:case W_SETSELECTORBASE:case W_SETSELECTORLIMIT:
     case W_ALLOCCSTODSALIAS:case W_ALLOCSELECTORARRAY:result=selector_call(p,api,a);break;
-    case W_INSERTMENU:case W_MODIFYMENU:result=menu_call(p,api,a,bytes);break;
+    case W_GETSYSTEMMENU:case W_INSERTMENU:case W_MODIFYMENU:result=menu_call(p,api,a,bytes);break;
     case W_GETPRIORITYCLIPBOARDFORMAT:
-        result=n->format?65535:0;
-        if(n->format&&ARG(0)&&ARG(0)<=32767) {
+        result=available_format(n)?65535:0;
+        if(available_format(n)&&ARG(0)&&ARG(0)<=32767) {
             v=ptr(p,a+2,ARG(0)*2,0);
             if(!v) goto bad;
-            for(unsigned i=0;i<ARG(0);i++) if(word(p,v+2*i)==n->format) {result=n->format;break;}
+            for(unsigned i=0;i<ARG(0);i++) if(word(p,v+2*i)==available_format(n)) {result=available_format(n);break;}
         }
         break;
     case W_CHECKRADIOBUTTON:
@@ -668,6 +888,11 @@ static void gate(PC *p) {
         for(int i=0;i<NE_BLOCKS;i++) result-=n->local[i].size;
         result=pack(result,n->heap);break;
     case W_LOCALINIT:
+        if(n->dll.local&&p->s[DS]==n->dll.data) {
+            result=(!ARG(4)||ARG(4)==n->dll.data)&&!ARG(2)&&ARG(0)==n->dll.heap;
+            for(unsigned i=0;i<NE_BLOCKS;i++) if(n->dll.local[i].handle) result=0;
+            break;
+        }
         result=(!ARG(4)||ARG(4)==n->data)&&ARG(2)==n->top&&ARG(0)>n->top&&ARG(0)<=n->top+n->heap;
         if(result) {
             for(unsigned i=0;i<NE_BLOCKS;i++) if(n->local[i].handle) result=0;
@@ -700,7 +925,174 @@ static void gate(PC *p) {
     case W_GETTASKDS:result=n->data;break;
     case W_GETCURRENTPDB:result=p->psp;break;
     case W_GETDOSENVIRONMENT:result=pack(0,p->psp-8);break;
-    case W_GETWINFLAGS:result=0x12;break;
+    case W_GETLASTACTIVEPOPUP:result=valid_window(n,ARG(0))?ARG(0):0;break;
+    case W_SETACTIVEWINDOW:case W_BRINGWINDOWTOTOP:
+        if(ARG(0)!=WINDOW&&!(api==W_SETACTIVEWINDOW&&!ARG(0))) {result=0;break;}
+        if(!n->window.w) {result=0;break;}
+        result=api==W_BRINGWINDOWTOTOP?1:n->visible&&!n->inactive?WINDOW:0;
+        n->inactive=!ARG(0);n->dirty=1;break;
+    case W_FATALEXIT:case W_FATALAPPEXIT:
+        if(api==W_FATALAPPEXIT&&LONGARG(0)&&string(p,a,p->output,sizeof p->output)<0) return;
+        p->stop=DONE;p->code=api==W_FATALEXIT?ARG(0):1;return;
+    case W_LOCKSEGMENT:case W_UNLOCKSEGMENT:
+        /* Image segments stay resident for the task lifetime. */
+        v=ARG(0)==65535?p->s[DS]:ARG(0);
+        result=ne_map(p,v,0,1,0)?v:0;break;
+    case W_LINEDDA:
+        if(n->depth>=4||!mapped(p,LONGARG(4),1,0)) {result=0;break;}
+        n->dda[n->depth].line=line_start((int16_t)ARG(14),(int16_t)ARG(12),(int16_t)ARG(10),(int16_t)ARG(8));
+        n->dda[n->depth].proc=LONGARG(4);n->dda[n->depth].arg=LONGARG(0);
+        p->r[SP]=sp+4+bytes;p->ip=ret;p->s[CS]=cs;next_point(p);return;
+    case W_GETMESSAGEEXTRAINFO:result=0;break;
+    case W_GETTEMPDRIVE:result='B';break;
+    case W_GLOBALLRUNEWEST:
+        result=0;
+        for(unsigned i=0;i<NE_BLOCKS;i++)
+            if(n->global[i].handle==ARG(0)) result=ARG(0);
+        break;
+    case W_OLEREGISTERSERVER:case W_OLEREVOKESERVER:case W_OLEBLOCKSERVER:
+    case W_OLEUNBLOCKSERVER:case W_OLEREGISTERSERVERDOC:case W_OLEREVOKESERVERDOC:
+    case W_OLERENAMESERVERDOC:case W_OLESAVEDSERVERDOC:
+        result=5;break; /* OLE_ERROR_GENERIC, no server registered */
+    case W_REGQUERYVALUE:result=2;break;
+    case W_REGSETVALUE:case W_REGCREATEKEY:result=5;break;
+    case W_REGCLOSEKEY:result=6;break;
+    case W_DELETEMETAFILE:case W_GETSYSTEMPALETTEUSE:case W_GETSYSTEMPALETTEENTRIES:
+    case W_SETWINDOWSHOOK:case W_GRAYSTRING:case W_SETPARENT:case W_UNHOOKWINDOWSHOOK:
+    case W_DEFHOOKPROC:case W_OPENDRIVER:case W_CLOSEDRIVER:
+    case W_SETWINDOWSHOOKEX:case W_UNHOOKWINDOWSHOOKEX:case W_CALLNEXTHOOKEX:
+    case W_DEFDLGPROC:case W_SYSTEMPARAMETERSINFO:case W_DRAWICON:
+        result=0;break;
+    case W_WNETGETCONNECTION:result=1;break;
+    case W_VKKEYSCAN:
+        v=ARG(0);
+        result=v>='a'&&v<='z'?v-32:v>='A'&&v<='Z'?v|256:
+               v==' '||(v>='0'&&v<='9')?v:65535;
+        break;
+    case W_PLAYMETAFILE:case W_CREATEMETAFILE:case W_CLOSEMETAFILE:
+    case W_CREATEIC:case W_GETCHARABCWIDTHS:case W_UPDATECOLORS:case W_ENUMOBJECTS:
+    case W_CREATEPOLYGONRGN:case W_GLOBALNOTIFY:case W_GETTEMPFILENAME:
+    case W_SCROLLWINDOW:{
+        unsigned id=ARG(12);
+        result=0;
+        if(!custom_child(n,id)) break;
+        Box area=control_client(n->control+id-BUTTON);
+        area.x=area.y=0;
+        for(unsigned i=0;i<=4;i+=4) if(LONGARG(i)) {
+            if(!ptr(p,a+i,8,0)) goto bad;
+            WRect r=read_rect(p,a+i);
+            area=intersect(area,(Box){r.x,r.y,r.r-r.x,r.b-r.y});
+        }
+        if(area.w<=0||area.h<=0) break;
+        unsigned token=child_dc(n,id);
+        WDC *dc=lookup_dc(n,token);
+        if(!dc) break;
+        int dx=(int16_t)ARG(10),dy=(int16_t)ARG(8);
+        Box dst=intersect(area,(Box){area.x+dx,area.y+dy,area.w,area.h});
+        Box src={dst.x-dx,dst.y-dy,dst.w,dst.h};
+        result=!dst.w||!dst.h||blit(n,dc,dst,dc,src,0xcc);
+        n->dc_live&=~(1u<<dc_index(token));
+        if(result) post(p,id,WM_PAINT,0,0,0);
+        break;
+    }
+    case W_EXCLUDECLIPRECT:
+        result=0;break;
+    case W_STRETCHDIBITS:result=65535;break;
+    case W__FPMATH:{
+        Numeric *f=&p->numeric;
+        result=p->r[AX]|((unsigned)p->r[DX]<<16);
+        switch(p->r[BX]) {
+        case 0:case 1:case 2:
+            if(!p->r[BX]) f->installed++;
+            if(p->r[BX]==2&&f->installed) f->installed--;
+            f->control=0x1332;f->status=f->depth=0;result=(result&0xffff0000)|f->control;break;
+        case 3:f->handler=result;break; /* recorded only, no vector installation */
+        case 12:f->interrupt=p->r[AX];break;
+        case 4:f->control=p->r[AX];break;
+        case 5:result=(result&0xffff0000)|f->control;break;
+        case 8:result=(result&0xffff0000)|f->status;break;
+        case 9:f->status=0;break;
+        case 10:result=f->depth;break;
+        case 11:result=!!f->installed;break;
+        default:fault(p,BAD_API,api<<16|p->r[BX]);return;
+        }
+        break;
+    }
+    case W_OPENSOUND:result=n->sound_open?65535:1;n->sound_open=1;break;
+    case W_CLOSESOUND:n->sound_open=0;n->beep=0;result=0;break;
+    case W_STOPSOUND:n->beep=0;result=n->sound_open?0:65535;break;
+    case W_STARTSOUND:case W_SETVOICENOTE:case W_SETVOICEACCENT:result=65535;break;
+    case W_SETDIBITSTODEVICE:result=dib_device(p,a);break;
+    case W_DRAGACCEPTFILES:
+        if(ARG(2)==WINDOW) n->accept_files=!!ARG(0);
+        result=0;break;
+    case W_DRAGQUERYFILE:case W_DRAGFINISH:result=0;break; /* no drop handles issued */
+    case W_PRINTDLG:n->common_error=0x1008;result=0;break; /* PDERR_NODEFAULTPRN */
+    case W_COMMDLGEXTENDEDERROR:result=n->common_error;break;
+    case W_CREATEDC:case W_ESCAPE:result=0;break; /* no printer device */
+    case W_ISDIALOGMESSAGE:
+        v=mapped(p,LONGARG(0),18,0);
+        result=n->find.ref&&ARG(4)==FIND_WINDOW&&v&&word(p,v)==FIND_WINDOW&&
+            word(p,v+2)==256&&find_input(p,word(p,v+4),n->mx,n->my,0);
+        break;
+    case W_FINDTEXT:result=find_start(p,LONGARG(0));break;
+    case W_CREATEDIALOGPARAM:{
+        unsigned res=find_res(p,5,LONGARG(10));
+        WClass *slot=other_class(n,"");
+        result=0;
+        if(!res||ARG(8)||n->window.w||n->modal||!slot||!LONGARG(4)||
+           !executable_address(p,ARG(6),ARG(4))) break;
+        struct NEResource *t=n->res+res-1;
+        if(!t->base||t->size<16) break;
+        if(n->proc_cs) {
+            memcpy(slot->name,n->class_name,sizeof slot->name);
+            memcpy(slot->raw,n->cls,sizeof slot->raw);
+        }
+        if(!dialog_template(p,t->base,t->size,2)) {
+            *slot=(WClass){0};n->children=n->focus=0;n->window=(Box){0};n->title[0]=0;
+            break;
+        }
+        if(p->ram[t->base+13]) {
+            unsigned token=t->sel;
+            if(!token) t->sel=new_selector(n);
+            unsigned name=p->ram[t->base+13]==255?word(p,t->base+14):pack(13,t->sel);
+            n->menu=t->sel?load_menu(p,name,0):0;
+            t->sel=token;
+            if(n->menu) n->window.h+=16;
+        }
+        n->style=farval(p,t->base);n->proc=ARG(4);n->proc_cs=ARG(6);
+        n->visible=!!(n->style&0x10000000);n->dirty=1;
+        result=WINDOW;n->dialog_arg=LONGARG(0);
+        for(unsigned i=0;i<n->children;i++) if(custom_child(n,BUTTON+i)) n->paint_pending|=1u<<i;
+        break;
+    }
+    case W_CREATEDIALOG:{
+        /* A template may name its own registered window class and omit
+           the separate dialog proc. Only one modeless root per task. */
+        unsigned res=find_res(p,5,LONGARG(6));
+        if(!res||LONGARG(0)||ARG(4)||n->window.w||!n->proc_cs||n->modal) {result=0;break;}
+        unsigned base=n->res[res-1].base;
+        if(!base||!dialog_template(p,base,n->res[res-1].size,1)) {
+            n->children=n->focus=0;n->window=(Box){0};n->title[0]=0;result=0;break;
+        }
+        n->style=farval(p,base);n->focus=WINDOW;
+        result=WINDOW;msg=WM_CREATE;
+        break;
+    }
+    case W_OPENFILE:result=open_file16(p,a);break;
+    case W_ANSITOOEM:case W_OEMTOANSI:{
+        unsigned src=LONGARG(4),span=readable_span(p,src),i=0;
+        unsigned start=mapped(p,src,span,0);
+        while(i<span&&p->ram[start+i]&&p->ram[start+i]<128) i++;
+        if(i==span||p->ram[start+i]||!(v=mapped(p,LONGARG(0),i+1,1))) result=0;
+        else move_bytes(p->ram+v,p->ram+start,i+1);
+        break;
+    }
+    case W_WINHELP:result=ARG(4)==2;break; /* HELP_QUIT needs no viewer */
+    case W_DOS3CALL:
+        pc_win_dos(p);
+        result=pack(p->r[AX],p->r[DX]);break;
+    case W_GETWINFLAGS:result=NE_FLAGS;break;
     case W_GETEXEVERSION:case W_GETEXPWINVER:result=n->version;break;
     case W_GETEXEPTR:result=ARG(0)==n->task||ARG(0)==n->data?n->data:0;break;
     case W_GETCODEHANDLE:
@@ -715,12 +1107,26 @@ static void gate(PC *p) {
     case W_LOADMENU:case W_LOADMENUINDIRECT:result=load_menu(p,LONGARG(0),api==W_LOADMENUINDIRECT);n->menu_created=result;break;
     case W_UNREGISTERCLASS:{
         char name[32];
-        if(string(p,a+2,name,sizeof name)<=0||compare(name,n->class_name)||n->visible) {result=0;break;}
+        if(string(p,a+2,name,sizeof name)<=0) {result=0;break;}
+        WClass *cls=other_class(n,name);
+        if(cls) {
+            for(unsigned i=0;i<n->children;i++)
+                if(n->control[i].edit==4&&n->control[i].cls==cls-n->classes) result=0;
+            if(result) *cls=(WClass){0};
+            break;
+        }
+        if(compare(name,n->class_name)||n->visible) {result=0;break;}
         n->class_name[0]=0;n->proc_cs=n->proc=0;break;
     }
     case W_GETCLASSINFO:{
         char name[32];
-        if(string(p,a+4,name,sizeof name)<=0||compare(name,n->class_name)) {result=0;break;}
+        if(string(p,a+4,name,sizeof name)<=0) {result=0;break;}
+        WClass *cls=other_class(n,name);
+        if(cls) {
+            v=ptr(p,a,26,1);if(!v) goto bad;
+            memcpy(p->ram+v,cls->raw,26);putw16(p,v+22,ARG(4));putw16(p,v+24,ARG(6));break;
+        }
+        if(compare(name,n->class_name)) {result=0;break;}
         v=ptr(p,a,26,1);if(!v) goto bad;
         memcpy(p->ram+v,n->cls,26);putw16(p,v+2,n->proc);putw16(p,v+4,n->proc_cs);
         putw16(p,v+8,n->extra_size);putw16(p,v+10,n->data);
@@ -839,7 +1245,17 @@ static void gate(PC *p) {
         result=profile_call(p,api,a);break;
     case REGISTER:
         v=ptr(p,a,26,0);
-        if(!v||n->proc_cs) goto bad;
+        if(!v) goto bad;
+        if(n->proc_cs) {
+            char name[32]={0};
+            WClass *cls=other_class(n,"");
+            if(!cls||word(p,v+6)||word(p,v+8)>64||
+               string(p,v+22,name,sizeof name)<=0||!compare(name,n->class_name)||other_class(n,name)||
+               !((word(p,v+4)==NE_GATE&&word(p,v+2)==W_DEFDLGPROC&&ne_bound(&n->imports,W_DEFDLGPROC))||
+                 executable_address(p,word(p,v+4),word(p,v+2)))) {result=0;break;}
+            memcpy(cls->raw,p->ram+v,26);memcpy(cls->name,name,sizeof name);
+            result=2+(cls-n->classes);break;
+        }
         if(farval(p,v+18)) n->menu=load_menu(p,farval(p,v+18),0);
         if(word(p,v+6)>64) goto bad;
         memset(n->cls,0,sizeof n->cls);memcpy(n->cls,p->ram+v,26);
@@ -855,15 +1271,44 @@ static void gate(PC *p) {
         if(b.x==-32768) {b.x=32;b.y=36;}
         if(b.w==-32768) {b.w=360;b.h=216;}
         if(string(p,a+26,name,sizeof name)<=0||b.w<0||b.h<0) goto bad;
-        if(ARG(8)==WINDOW&&(!compare(name,"BUTTON")||!compare(name,"EDIT")||!compare(name,"STATIC")||!compare(name,"SCROLLBAR"))&&n->window.w&&n->children<8) {
+        WClass *cls=other_class(n,name);
+        if(ARG(8)==WINDOW&&cls&&n->children<NE_CHILDREN) {
             unsigned i=n->children++;
+            result=receiver=BUTTON+i;
+            n->control[i]=(WControl){.box=b,.id=ARG(6),.style=ARG(18),.style_hi=ARG(20),.edit=4,.bars=(ARG(20)>>4)&3,.cls=cls-n->classes,.hidden=!(ARG(20)&0x1000)};
+            if(LONGARG(22)&&string(p,a+22,window_text(n,result),64)<0) goto bad;
+            msg=WM_CREATE;
+        } else if(ARG(8)==WINDOW&&(!compare(name,"BUTTON")||!compare(name,"EDIT")||!compare(name,"STATIC")||!compare(name,"SCROLLBAR"))&&n->window.w&&n->children<NE_CHILDREN) {
+            unsigned i=n->children++;
+            n->control[i]=(WControl){.hidden=!(ARG(20)&0x1000)};
             result=BUTTON+i;n->control[i].box=b;n->control[i].id=ARG(6);n->control[i].style=ARG(18);
             n->control[i].edit=!compare(name,"EDIT")?1:!compare(name,"STATIC")?2:!compare(name,"SCROLLBAR")?3:0;
             if(LONGARG(22)&&string(p,a+22,window_text(n,result),32)<0) goto bad;
+            if(n->control[i].edit==1&&(ARG(18)&4)&&!n->edit.owner) {
+                if(!edit_create(p,result)) {n->children--;result=0;break;}
+                n->focus=result;
+            }
             if(!i) {n->id=ARG(6);n->child=b;}
-        } else if(!ARG(8)&&!compare(name,n->class_name)&&n->proc_cs&&!n->window.w) {
+        } else if(!ARG(8)&&(cls||!compare(name,n->class_name))&&n->proc_cs&&!n->window.w) {
+            if(cls) {
+                uint8_t *raw=cls->raw;
+                unsigned ip=raw[2]+256u*raw[3],cs=raw[4]+256u*raw[5];
+                if(!executable_address(p,cs,ip)) return;
+                WClass first;
+                memcpy(first.raw,n->cls,sizeof first.raw);memcpy(first.name,n->class_name,sizeof first.name);
+                memcpy(n->cls,raw,sizeof cls->raw);memcpy(n->class_name,cls->name,sizeof cls->name);
+                *cls=first;n->proc_cs=cs;n->proc=ip;
+                n->extra_size=smaller(n->cls[8]+256*n->cls[9],sizeof n->extra);
+                unsigned menu=riff_u32(n->cls+18);
+                if(menu) n->menu=load_menu(p,menu,0);
+            }
             if(string(p,a+22,n->title,sizeof n->title)<0||b.w<48||b.h<32) goto bad;
             n->style=LONGARG(18);n->focus=WINDOW;
+            if(b.w>512) {
+                n->client_stride=80;
+                if(b.x==32) b.x=0;
+            }
+            if(b.y+b.h>342&&b.y==36) b.y=larger(0,342-b.h);
             n->window=b;result=WINDOW;msg=WM_CREATE;
         } else goto bad;
         break;
@@ -892,7 +1337,9 @@ static void gate(PC *p) {
     case SHOW:
         if(ARG(2)>=BUTTON&&valid_window(n,ARG(2))) {
             result=!n->control[ARG(2)-BUTTON].hidden;
-            n->control[ARG(2)-BUTTON].hidden=!ARG(0);n->dirty=1;break;
+            n->control[ARG(2)-BUTTON].hidden=!ARG(0);n->dirty=1;
+            if(ARG(0)&&custom_child(n,ARG(2))) post(p,ARG(2),WM_PAINT,0,0,0);
+            break;
         }
         if(ARG(2)!=WINDOW||!n->window.w) goto bad;
         result=n->visible;show_state(n,ARG(0));
@@ -901,6 +1348,41 @@ static void gate(PC *p) {
             enqueue(p,WM_PAINT);
         }
         break;
+    case W_BEGINDEFERWINDOWPOS:
+        if(n->deferring||ARG(0)>NE_CHILDREN) {result=0;break;}
+        n->show_mask=n->hide_mask=n->deferred_mask=0;n->deferring=1;result=0x703;break;
+    case W_DEFERWINDOWPOS:{
+        if(!n->deferring||ARG(14)!=0x703) {result=0;break;}
+        unsigned id=ARG(12),flags=ARG(0),i=id-BUTTON;
+        if(i>=n->children||(!(flags&1)&&(ARG(4)>32767||ARG(2)>32767))) {
+            n->deferring=0;result=0;break;
+        }
+        if(!(n->deferred_mask>>i&1)) {
+            n->deferred[i]=n->control[i].box;
+            n->deferred_mask|=1u<<i;
+        }
+        if(flags&64) {n->show_mask|=1u<<i;n->hide_mask&=~(1u<<i);}
+        if(flags&128) {n->hide_mask|=1u<<i;n->show_mask&=~(1u<<i);}
+        Box *b=&n->deferred[i];
+        if(!(flags&2)) {b->x=(int16_t)ARG(8);b->y=(int16_t)ARG(6);}
+        if(!(flags&1)) {b->w=ARG(4);b->h=ARG(2);}
+        result=0x703;break;
+    }
+    case W_ENDDEFERWINDOWPOS:
+        if(!n->deferring||ARG(0)!=0x703) {result=0;break;}
+        n->deferring=0;
+        for(unsigned i=0;i<n->children;i++) if(n->deferred_mask>>i&1) {
+            WControl *c=n->control+i;
+            Box b=n->deferred[i];
+            if(n->show_mask>>i&1) c->hidden=0;
+            if(n->hide_mask>>i&1) c->hidden=1;
+            if(custom_child(n,BUTTON+i)) {
+                if(c->box.w!=b.w||c->box.h!=b.h) n->resize_pending|=1u<<i;
+                n->paint_pending|=1u<<i;
+            }
+            c->box=b;
+        }
+        n->dirty=1;break;
     case W_SETWINDOWPOS:case W_MOVEWINDOW:{
         unsigned flags=api==W_MOVEWINDOW?0:ARG(0);
         unsigned id=ARG(bytes-2);
@@ -908,7 +1390,14 @@ static void gate(PC *p) {
         if(id!=WINDOW) {
             Box *b=&n->control[id-BUTTON].box;
             if(!(flags&2)) {b->x=(int16_t)ARG(8);b->y=(int16_t)ARG(6);}
-            if(!(flags&1)) {b->w=ARG(4);b->h=ARG(2);}
+            if(!(flags&1)&&(b->w!=(int)ARG(4)||b->h!=(int)ARG(2))) {
+                b->w=ARG(4);b->h=ARG(2);
+                if(custom_child(n,id)) {
+                    Box client=control_client(n->control+id-BUTTON);
+                    receiver=id;msg=5;l=client.w;h=client.h;
+                }
+            }
+            if(custom_child(n,id)&&!(flags&8)) post(p,id,WM_PAINT,0,0,0);
             n->dirty=1;break;
         }
         if(!(flags&2)) {n->window.x=(int16_t)ARG(8);n->window.y=(int16_t)ARG(6);}
@@ -924,16 +1413,36 @@ static void gate(PC *p) {
     case W_GETMESSAGETIME:result=n->message_time;break;
     case W_GETMESSAGEPOS:result=pack(n->mx,n->my);break;
     case W_SETTIMER:
-        if(LONGARG(0)||ARG(8)!=WINDOW) {result=0;break;}
+        if(ARG(8)!=WINDOW) {result=0;break;}
+        if(LONGARG(0)&&!executable_address(p,ARG(2),ARG(0))) return;
+        n->timer_proc=LONGARG(0);
         n->interval=larger(ARG(4),10);n->deadline=n->time+n->interval;
         result=n->timer=ARG(6)?ARG(6):1;break;
     case W_KILLTIMER:
         result=ARG(2)==WINDOW&&n->interval&&n->timer==ARG(0);
-        if(result) n->interval=0;
+        if(result) n->timer_proc=n->interval=0;
         break;
+    case W_GETWINDOWTEXTLENGTH:
+        result=is_editor(n,ARG(0))?n->edit.len:window_call(p,api,a);break;
+    case W_GETWINDOWTEXT:
+        result=is_editor(n,ARG(6))?edit_message(p,13,ARG(0),LONGARG(2)):window_call(p,api,a);break;
+    case W_SETWINDOWTEXT:
+        result=is_editor(n,ARG(4))?edit_message(p,12,0,LONGARG(0)):window_call(p,api,a);break;
     case W_SENDMESSAGE:case W_POSTMESSAGE:
-        if(ARG(8)!=WINDOW) {result=0;break;}
-        if(api==W_POSTMESSAGE) result=post(p,WINDOW,ARG(6),ARG(4),ARG(0),ARG(2));
+        if(is_editor(n,ARG(8))) {
+            result=api==W_POSTMESSAGE?(unsigned)post(p,ARG(8),ARG(6),ARG(4),ARG(0),ARG(2)):
+                edit_message(p,ARG(6),ARG(4),LONGARG(0));
+            break;
+        }
+        if(ARG(8)!=WINDOW) {
+            if(!valid_window(n,ARG(8))||n->control[ARG(8)-BUTTON].edit!=4) {result=0;break;}
+            receiver=ARG(8);
+        }
+        if(api==W_POSTMESSAGE) {
+            unsigned before=n->used;
+            result=post(p,receiver,ARG(6),ARG(4),ARG(0),ARG(2));
+            if(n->used>before) n->priority_post[before]=1;
+        }
         else {msg=ARG(6);wp=ARG(4);l=ARG(0);h=ARG(2);result=0;}
         break;
     case W_WAITMESSAGE:
@@ -955,25 +1464,76 @@ static void gate(PC *p) {
     }
     case TRANSLATE:
         v=ptr(p,a,18,0);
-        result=v&&word(p,v+2)==256&&post(p,word(p,v),258,word(p,v+4),1,0);break;
+        result=0;
+        if(v&&word(p,v+2)==256) {
+            unsigned ch=word(p,v+4);
+            if((n->keys[17]&128)&&ch>='A'&&ch<='Z') ch-=64;
+            result=post(p,word(p,v),258,ch,1,0);
+        }
+        break;
     case DISPATCH:
         v=ptr(p,a,18,0);
-        if(!v||word(p,v)!=WINDOW) goto bad;
+        if(v&&is_editor(n,word(p,v))) {
+            result=edit_message(p,word(p,v+2),word(p,v+4),farval(p,v+6));break;
+        }
+        if(!v) goto bad;
+        receiver=word(p,v);
+        if(receiver!=WINDOW&&(!valid_window(n,receiver)||n->control[receiver-BUTTON].edit!=4)) goto bad;
         msg=word(p,v+2);wp=word(p,v+4);l=word(p,v+6);h=word(p,v+8);
+        if(msg==275&&pack(l,h)) {
+            if(!n->interval||wp!=n->timer||pack(l,h)!=n->timer_proc) {msg=0;result=0;break;}
+            if(!executable_address(p,h,l)) return;
+            unsigned old=n->proc,cs_old=n->proc_cs;
+            n->proc=l;n->proc_cs=h;
+            p->r[SP]=sp+4+bytes;p->ip=ret;p->s[CS]=cs;
+            p->r[AX]=p->r[DX]=0;
+            callback(p,msg,wp,(uint16_t)n->time,n->time>>16,0);
+            n->proc=old;n->proc_cs=cs_old;
+            return;
+        }
         result=0;break;
     case DEFAULT_PROC:
         if(ARG(6)==WM_CLOSE) {n->visible=0;msg=WM_DESTROY;}
         result=0;break;
     case INVALIDATE:
-        if(ARG(6)!=WINDOW) goto bad;
+        if(ARG(6)!=WINDOW) {
+            result=valid_window(n,ARG(6))&&(!LONGARG(2)||mapped(p,LONGARG(2),8,0));
+            if(result) {
+                n->dirty=1;
+                if(custom_child(n,ARG(6))) post(p,ARG(6),WM_PAINT,0,0,0);
+            }
+            break;
+        }
+        if(ARG(0)&&!LONGARG(2)) n->erase=1;
         enqueue(p,WM_PAINT);break;
     case BEGIN_PAINT:
         v=ptr(p,a,32,1);
-        if(!v||ARG(4)!=WINDOW||n->painting) goto bad;
+        if(!v) goto bad;
+        if(custom_child(n,ARG(4))) {
+            unsigned id=ARG(4),j=find_event(n,id,WM_PAINT,WM_PAINT);
+            if(j<n->used) remove_event(n,j);
+            result=child_dc(n,id);
+            if(result) {
+                Box b=control_client(n->control+id-BUTTON);
+                memset(p->ram+v,0,32);putw16(p,v,result);
+                putw16(p,v+2,1);putw16(p,v+8,b.w);putw16(p,v+10,b.h);
+            }
+            break;
+        }
+        if(ARG(4)!=WINDOW||n->painting) goto bad;
+        /* BeginPaint validates the update region, including invalidations
+           posted between dispatch and the application's BeginPaint. */
+        for(unsigned i=0;i<n->used;i++)
+            if(n->event[i]==WM_PAINT&&n->param[i][0]==WINDOW) {remove_event(n,i);break;}
         for(int i=0;i<32;i++) p->ram[v+i]=0;
         putw16(p,v,DC);putw16(p,v+2,1);
         putw16(p,v+8,n->window.w-8);putw16(p,v+10,n->window.h-24);
-        n->painting=1;n->dc[0]=default_dc();n->dc_live|=1;n->runs=0;n->text[0]=0;result=DC;break;
+        if(n->erase) {
+            unsigned brush=n->cls[16]+256u*n->cls[17];
+            memset(n->pixels,brush==0x104?255:0,ne_pitch(n)*342);
+            n->erase=0;
+        }
+        n->painting=1;n->dc[0]=default_dc();n->dc[0].clip.w=ne_pitch(n)*8;n->dc_live|=1;n->runs=0;n->text[0]=0;result=DC;break;
     case FORMAT:result=win_format(p,LONGARG(0),LONGARG(4),pack(sp+12,n->data),n->top-sp-12);break;
     case W_WVSPRINTF:result=win_format(p,LONGARG(8),LONGARG(4),LONGARG(0),65536u-ARG(0));break;
     case W_GETDIBITS:case W_SETDIBITS:case W_CREATEDIBITMAP:case W_CREATEDIBPATTERNBRUSH:case W_LOADBITMAP:
@@ -1013,22 +1573,76 @@ static void gate(PC *p) {
         break;
     }
     case W_EXTTEXTOUT:case TEXT_OUT:
-        if(api==W_EXTTEXTOUT) {
-            if(LONGARG(0)||ARG(14)) goto bad;
+        if(api==W_EXTTEXTOUT||ARG(10)!=DC) {
+            unsigned ext=api==W_EXTTEXTOUT,flags=ext?ARG(14):0,count=ARG(ext?4:0);
+            WDC *d=lookup_dc(n,ARG(ext?20:10));
+            if(flags&~6u||count>=sizeof n->text||!d) goto bad;
+            if(flags||(ext&&LONGARG(0))||d!=n->dc) {
+                Box dev=device(n,d),clip=intersect(dev,d->clip);
+                int ox=d->vx-d->wx,oy=d->vy-d->wy;
+                Surface dst={n->pixels,ne_pitch(n)*8,342,ne_pitch(n),1};
+                if(d->owner&&custom_child(n,d->owner)) {
+                    Box b=n->control[d->owner-BUTTON].box;
+                    ox+=b.x;oy+=b.y;clip.x+=b.x;clip.y+=b.y;
+                    clip=intersect(clip,device(n,n->dc));
+                } else if(d->bitmap) {
+                    WObject *o=object(n,d->bitmap);
+                    if(!o||o->type!=BITMAP) {result=0;break;}
+                    dst=(Surface){bitmap_data(n,o->base),dev.w,dev.h,(dev.w+15)/16*2,1};
+                } else if(d!=n->dc) {result=0;break;}
+                unsigned src=count?ptr(p,a+(ext?6:2),count,0):0;
+                unsigned dx=ext&&LONGARG(0)?ptr(p,a,count*2,0):0;
+                WRect r=flags?read_rect(p,a+10):(WRect){0};
+                if(p->stop) return;
+                Box rect={r.x+ox,r.y+oy,r.r-r.x,r.b-r.y};
+                if(flags&2) fill(&dst,clip,rect,dark(d->bg)?INK:WHITE);
+                if(flags&4) clip=intersect(clip,rect);
+                int x=(int16_t)ARG(ext?18:8)+ox,y=(int16_t)ARG(ext?16:6)+oy;
+                if(!ext&&d->mode==2)
+                    fill(&dst,clip,(Box){x,y,count*8,16},dark(d->bg)?INK:WHITE);
+                for(unsigned i=0;i<count;i++) {
+                    char glyph[2]={p->ram[src+i],0};
+                    label(&dst,clip,x,y+4,glyph,dark(d->fg)?INK:WHITE,1);
+                    x+=dx?(int16_t)word(p,dx+i*2):8+d->extra;
+                }
+                n->dirty=n->has_pixels=1;break;
+            }
             a+=4;
         }
-        if(!lookup_dc(n,ARG(bytes==22?16:10))||ARG(bytes==22?16:10)!=DC||ARG(0)>=sizeof n->text||n->runs>=12) goto bad;
+        if(!lookup_dc(n,ARG(bytes==22?16:10))||ARG(bytes==22?16:10)!=DC||ARG(0)>=sizeof n->text) goto bad;
         v=ptr(p,a+2,ARG(0),0);
         if(!v) goto bad;
         for(unsigned i=0;i<ARG(0);i++) n->text[i]=p->ram[v+i];
         n->text[ARG(0)]=0;n->tx=(int16_t)ARG(bytes==22?14:8);n->ty=(int16_t)ARG(bytes==22?12:6);
+        if(n->has_pixels||n->runs>=12) {
+            Surface dst={n->pixels,ne_pitch(n)*8,342,ne_pitch(n),1};
+            WDC *d=n->dc;
+            Box clip=intersect(device(n,d),d->clip);
+            for(unsigned i=0;i<n->runs;i++)
+                label(&dst,device(n,d),n->run[i].x,n->run[i].y,n->run[i].text,INK,1);
+            n->runs=0;
+            if(d->mode==2) fill(&dst,clip,(Box){n->tx,n->ty,8*ARG(0),16},dark(d->bg)?INK:WHITE);
+            for(unsigned i=0;i<ARG(0);i++) {
+                char glyph[2]={n->text[i],0};
+                label(&dst,clip,n->tx+i*(8+d->extra),n->ty+4,glyph,dark(d->fg)?INK:WHITE,1);
+            }
+            n->dirty=n->has_pixels=1;break;
+        }
         n->run[n->runs].x=n->tx;n->run[n->runs].y=n->ty;
         for(unsigned i=0;i<=ARG(0);i++) n->run[n->runs].text[i]=n->text[i];
         n->runs++;n->dirty=1;break;
     case END_PAINT:
+        if(custom_child(n,ARG(4))) {
+            v=ptr(p,a,32,0);if(!v) goto bad;
+            unsigned id=word(p,v);
+            if(!lookup_dc(n,id)||n->dc[dc_index(id)].owner!=ARG(4)) {result=0;break;}
+            n->dc_live&=~(1u<<dc_index(id));n->dc_saved&=~(1u<<dc_index(id));n->dirty=1;n->paints++;break;
+        }
         if(!n->painting||ARG(4)!=WINDOW||!ptr(p,a,32,0)) goto bad;
-        n->painting=0;n->dc_live&=~1u;n->dirty=1;n->paints++;break;
+        n->painting=0;if(!n->dc_refs[0]) n->dc_live&=~1u;n->dirty=1;n->paints++;break;
     case POST_QUIT:n->quit=1;n->exit_code=ARG(0);break;
+    case W_GETOPENFILENAME:case W_GETSAVEFILENAME:
+    case W_SHELLABOUT:case W_CHOOSEFONT:
     case MESSAGE_BOX:case W_DIALOGBOX:case W_DIALOGBOXPARAM:case W_DIALOGBOXINDIRECT:case W_DIALOGBOXINDIRECTPARAM:
         p->r[SP]=sp+4+bytes;p->ip=ret;p->s[CS]=cs;
         if(!modal_start(p,api,a)&&n->modal==3) fault(p,BAD_API,entry->ordinal);
@@ -1040,16 +1654,19 @@ static void gate(PC *p) {
         for(unsigned i=0;i<n->used;i++) if(n->event[i]==WM_PAINT) {remove_event(n,i);break;}
         break;
     case W_UPDATEWINDOW:
-        if(ARG(0)!=WINDOW) {result=valid_window(n,ARG(0));break;}
-        if(n->used&&n->event[n->head]==WM_PAINT) {
-            remove_event(n,0);msg=WM_PAINT;
+        result=valid_window(n,ARG(0));
+        if(ARG(0)==WINDOW||custom_child(n,ARG(0))) {
+            unsigned i=find_event(n,ARG(0),WM_PAINT,WM_PAINT);
+            if(i<n->used) {remove_event(n,i);msg=WM_PAINT;receiver=ARG(0);}
         }
         break;
     case W_DESTROYWINDOW:
+        if(ARG(0)==FIND_WINDOW&&n->find.ref) {find_action(p,1);break;}
         if(ARG(0)!=WINDOW) goto bad;
         n->visible=0;msg=WM_DESTROY;break;
     default:
-        if((api>=W_SETRECT&&api<=W_UNIONRECT)||api==W_EQUALRECT) result=rect_call(p,api,a);
+        if(api>=W_SNDPLAYSOUND&&api<=W_MMIOCREATECHUNK) result=multimedia(p,api,a);
+        else if((api>=W_SETRECT&&api<=W_UNIONRECT)||api==W_EQUALRECT) result=rect_call(p,api,a);
         else if(entry->dll[0]=='G'||(api>=W_GETDC&&api<=W_RELEASEDC)||(api>=W_FILLRECT&&api<=W_FRAMERECT))
             result=gdi_call(p,api,a,bytes);
         else result=window_call(p,api,a);
@@ -1059,8 +1676,16 @@ static void gate(PC *p) {
     if(p->stop) return;
     p->r[SP]=sp+4+bytes;p->ip=ret;p->s[CS]=cs;
     p->r[AX]=result;p->r[DX]=api==INIT_TASK?1:result>>16;
+    if(api==W_CREATEDIALOGPARAM&&result) {init_next(p,0);return;}
     if(msg) {
         callback(p,msg,wp,l,h,(api==CREATE||api==W_CREATEWINDOWEX)?a:0);
+        if(!p->stop&&receiver!=WINDOW) {
+            const uint8_t *cls=n->classes[n->control[receiver-BUTTON].cls].raw;
+            unsigned ip=cls[2]+256u*cls[3],sel=cls[4]+256u*cls[5];
+            if(!executable_address(p,sel,ip)) return;
+            putw16(p,ne_address(p,n->data,p->r[SP]+12,2,1),receiver);
+            p->s[CS]=sel;p->ip=ip;
+        }
         if(!p->stop&&api==W_SENDMESSAGE) n->frame[n->depth-1].send=1;
     }
     return;
@@ -1105,14 +1730,33 @@ void ne_input(PC *p,int key,int x,int y,int down) {
     n->keys[n->swapped?2:1]=down?128:0;
     n->mx=x;n->my=y;
     if(n->modal) {dialog_input(p,key,x,y,down);return;}
+    if(n->find.ref&&find_input(p,key,x,y,down)) return;
     if(n->visible) {
-        if(n->captured&&key!=27&&key!=-1) {
+        if(n->capture==20) {
+            if(!down) {
+                n->capture=0;
+                w.w=larger(80,smaller(512-w.x,x-w.x+n->dx));
+                w.h=larger(64,smaller(342-w.y,y-w.y+n->dy));
+                n->window=w;n->dirty=n->erase=1;
+                post(p,WINDOW,5,0,w.w-8,w.h-(n->menu?40:24));
+                enqueue(p,WM_PAINT);
+            }
+            n->pressed=down;return;
+        }
+        if((n->captured||n->client_button)&&key!=27&&key!=-1) {
             int cx=x-w.x-4,cy=y-w.y-20-(n->menu?16:0);
-            if(move) post(p,WINDOW,512,down,cx,cy);
-            if(down!=n->pressed) post(p,WINDOW,down?513:514,down,cx,cy);
+            unsigned button=n->client_button?n->client_button:1;
+            unsigned owner=n->captured?n->captured:n->mouse_owner;
+            if(custom_child(n,owner)) {
+                Box b=ne_control(n,owner-BUTTON);cx=x-b.x;cy=y-b.y;
+            } else owner=WINDOW;
+            if(move) post(p,owner,512,down?button:0,cx,cy);
+            if(down!=n->pressed) post(p,owner,(button==2?516:513)+!down,down?button:0,cx,cy);
+            if(!down) n->client_button=n->mouse_owner=0;
             n->pressed=down;return;
         }
         if(key==27) enqueue(p,WM_CLOSE);
+        else if(key>0&&is_editor(n,n->focus)) edit_key(p,key);
         else if(key==9&&n->children) {
             n->focus=n->focus<BUTTON||n->focus+1>=BUTTON+n->children?BUTTON:n->focus+1;
             n->dirty=1;
@@ -1127,7 +1771,9 @@ void ne_input(PC *p,int key,int x,int y,int down) {
             if(!(n->disabled>>id&1)) post(p,WINDOW,WM_COMMAND,n->control[id-BUTTON].id,id,0);
         } else if(key>0) post(p,WINDOW,256,key,1,0);
         if(down&&!n->pressed) {
-            if(inside(close,x,y)) n->capture=2;
+            if((n->style&0x40000)&&inside((Box){w.x+w.w-9,w.y+w.h-9,9,9},x,y)) {
+                n->capture=20;n->dx=w.x+w.w-x;n->dy=w.y+w.h-y;
+            } else if(inside(close,x,y)) n->capture=2;
             else if(inside((Box){w.x,w.y,w.w,20},x,y)) {
                 n->capture=3;n->dx=x-w.x;n->dy=y-w.y;
             } else {
@@ -1135,7 +1781,15 @@ void ne_input(PC *p,int key,int x,int y,int down) {
                 for(unsigned i=0;i<n->menu_count;i++) {
                     if(n->item[i].parent&&n->item[i].parent!=n->menu_open) continue;
                     if(!inside(ne_item(n,i),x,y)) continue;
-                    if(n->item[i].flags&16) n->menu_open=n->menu_open==i+1?0:i+1;
+                    if(n->item[i].flags&16) {
+                        n->menu_open=n->menu_open==i+1?0:i+1;
+                        if(n->menu_open) {
+                            unsigned pos=0;
+                            for(unsigned j=0;j<i;j++) if(!n->item[j].parent) pos++;
+                            post(p,WINDOW,0x116,n->menu,0,0);
+                            post(p,WINDOW,0x117,0x301+i,pos,0);
+                        }
+                    }
                     else {
                         n->menu_open=0;
                         if(n->item[i].id&&!(n->item[i].flags&3)) n->capture=32+i;
@@ -1143,12 +1797,35 @@ void ne_input(PC *p,int key,int x,int y,int down) {
                     taken=1;break;
                 }
                 if(!taken) {
+                    int dismissed=n->menu_open!=0;
                     n->menu_open=0;
                     for(unsigned i=0;i<n->children;i++) if(!n->control[i].hidden&&
                         !(n->disabled>>(BUTTON+i)&1)&&inside(ne_control(n,i),x,y)) {
                         n->focus=BUTTON+i;
+                        taken=1;
+                        if(custom_child(n,n->focus)) {
+                            unsigned right=n->swapped!=n->alternate;
+                            Box b=ne_control(n,i);
+                            Box client=control_client(n->control+i);
+                            if(x>=b.x+client.w||y>=b.y+client.h) {
+                                int vert=x>=b.x+client.w;
+                                int pos=vert?y-b.y:x-b.x,len=vert?client.h:client.w;
+                                if(pos<len) post(p,n->focus,0x114+vert,
+                                    pos<12?0:pos>=len-12?1:pos<len/2?2:3,0,0);
+                                break;
+                            }
+                            n->mouse_owner=n->focus;n->client_button=right?2:1;
+                            post(p,n->focus,right?516:513,n->client_button,x-b.x,y-b.y);
+                        }
+                        if(is_editor(n,n->focus)) edit_click(n,x,y);
                         if(!n->control[i].edit) n->capture=i?4+i:1;
                         break;
+                    }
+                    Box client={w.x+4,w.y+20+(n->menu?16:0),w.w-8,w.h-(n->menu?40:24)};
+                    if(!taken&&!dismissed&&inside(client,x,y)) {
+                        unsigned right=n->swapped!=n->alternate;
+                        n->client_button=right?2:1;
+                        post(p,WINDOW,right?516:513,n->client_button,x-client.x,y-client.y);
                     }
                 }
             }
@@ -1165,7 +1842,7 @@ void ne_input(PC *p,int key,int x,int y,int down) {
             n->capture=0;n->dirty=1;
         }
         if(down&&n->capture==3&&(x-n->dx!=w.x||y-n->dy!=w.y)) {
-            n->window.x=larger(0,smaller(470,x-n->dx));n->window.y=larger(0,smaller(320,y-n->dy));
+            n->window.x=larger(smaller(0,512-w.w),smaller(470,x-n->dx));n->window.y=larger(0,smaller(320,y-n->dy));
             n->dirty=1;
         }
     }

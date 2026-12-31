@@ -17,13 +17,15 @@ observed={
 # Record limited observations without promoting identity thunks or
 # single-configuration fallbacks to behavior coverage.
 deferred={
+    'WINHELP':'No help viewer installed.',
+    'LOCKSEGMENT':'Resident image only.',
+    'UNLOCKSEGMENT':'Resident image only.',
     'MAKEPROCINSTANCE':'Identity thunk only. Needs instance DS switching.',
     'FREEPROCINSTANCE':'No owned instance thunk to release yet.',
     'GETINSTANCEDATA':'Only verifies the current instance. Requires cross-instance copying.',
     'ISDBCSLEADBYTE':'Single-byte character set only. No lead-byte tables.',
     'ISROMMODULE':'No ROM module database.',
     'ISSHAREDSELECTOR':'No shared segment ownership.',
-    'GETSYSTEMMENU':'Window control menus are owned by the native shell.',
     'GETPHYSICALFONTHANDLE':'No physical font driver.'
 }
 
@@ -115,7 +117,19 @@ def merge(observations,gates,dest=None):
             r['backend']='native C'
             r['behavior_evidence']='host behavior'
             r['test_id']=evidence[k]
-            if not r['limitations']: r['limitations']='Bounded Win16 subset, see docs/M82-PROGRESS.md'
+            if evidence[k]=='deferred-children':
+                if r['binding']=='SCROLLWINDOW':
+                    r['limitations']='Custom child client only. No update region or scrolling descendants.'
+                elif 'DEFERWINDOWPOS' in r['binding']:
+                    r['limitations']='One child batch, geometry and visibility. Asynchronous size/paint. No Z order.'
+                else:
+                    r['limitations']='Child control ID round trip. Extra storage limited to 8 bytes.'
+            elif evidence[k]=='menu-clipboard' and 'CLIPBOARD' in r['binding']:
+                r['limitations']='Shared native CF_TEXT, lazy guest copy until close. Bitmap local. No delayed rendering.'
+                r['next_action']='Verify competing opens, ownership and delayed rendering. See retail_tasks.lua for text.'
+            elif evidence[k] in ('single-window','dos-registers'):
+                r['limitations']='Single top-level window and Close system command' if evidence[k]=='single-window' else 'Register-only subset, protected attributes query, synthetic epoch'
+            elif not r['limitations']: r['limitations']='Bounded Win16 subset, see docs/M82-PROGRESS.md'
             if r['next_action'].startswith('Review contract'): r['next_action']='Compare edge cases with retail and verify on SE/30'
         machines=[w for w in traces[k] if r['binding'] in observed[w].split()]
         if machines and r['behavior_evidence'] in ('unassessed','host behavior','MAME behavior'):

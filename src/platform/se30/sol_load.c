@@ -29,4 +29,17 @@ int sol_load(void) {
 #endif
     return 0;
 }
-void sol_frame(SolFrame *frame) { ((SolEntry)LOAD_ADDRESS)(frame); }
+void sol_frame(SolFrame *frame) {
+    Surface *dest=frame->screen;
+    /* The native module owns a packed 512 x 342 ABI. Its private
+       canvas can borrow the floppy cache outside executable loading. */
+    Surface mono={(uint8_t *)0x140000,512,342,64,1};
+    if(dest->depth==8) frame->screen=&mono;
+    ((SolEntry)LOAD_ADDRESS)(frame);
+    frame->screen=dest;
+    if(dest->depth==8) {
+        Box b=intersect(frame->dirty,(Box){0,0,512,342});
+        for(int y=b.y;y<b.y+b.h;y++) for(int x=b.x;x<b.x+b.w;x++)
+            dest->pixels[y*dest->stride+x]=mono.pixels[y*64+x/8]&(128>>(x&7))?INK:WHITE;
+    }
+}

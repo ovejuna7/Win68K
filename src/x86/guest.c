@@ -2,7 +2,11 @@
 #include "guest.h"
 #include "pc.h"
 
+extern int quadra_video;
 extern void se30_tone(unsigned);
+extern int se30_play(const uint8_t *,unsigned,unsigned);
+extern void se30_silence(void);
+extern volatile unsigned pcm_refills;
 extern unsigned rom_memtop(void),rom_bufptr(void);
 extern void load_cache(unsigned);
 typedef struct { unsigned guard; PC pc; uint8_t ram[RAM]; unsigned end; } Small;
@@ -93,12 +97,18 @@ void guest_memory(void) {
 void guest_select(int slot) {
     active=instances[slot];guard=guards[slot];end_guard=ends[slot];
 }
+/* SE/30 vertical retrace is about 60.15 Hz. Divide before multiplying
+   to avoid a discontinuity after only 19 hours of uptime. */
+static unsigned win_ms(unsigned t) {
+    return (t/1203)*20000u+(t%1203)*20000u/1203;
+}
+static unsigned audio_ms(void) {return win_ms(rom_ticks());}
 int guest_ready(int slot,unsigned ticks) {
     PC *p=instances[slot];
     if(!p) return 0;
-    if(p->ne.interval||p->ne.beep) {
+    if(p->ne.interval||p->ne.beep||p->wave.playing) {
         unsigned beep=p->ne.beep;
-        ne_clock(p,ticks*1000u/60);
+        ne_clock(p,win_ms(ticks));
         if(beep&&!p->ne.beep) se30_tone(0);
     }
     return !p->waiting;
@@ -139,11 +149,16 @@ static int load_guest(const char *name,const char *args,int slot) {
     trace[31]=m.top; trace[32]=m.capacity; trace[33]=m.limit;
     load_cache(m.slots);
     for(int i=1;i<=22;i++) trace[i]=0;
-    for(int i=41;i<=47;i++) trace[i]=0;
+    for(int i=41;i<=85;i++) trace[i]=0;
     trace[0]++;
     if(upper(name[0])=='A'&&name[1]==':') mount(app.disks,0);
     pc_load(p,compact?tiny->ram:big?large->ram:small->ram,m.capacity,app.disks,app.drive,app.depth?app.path[app.depth-1].id:0,name,args,0x1000);
+    if(p->ne.active) {
+        p->ne.edit.clip=clipboard;
+        p->wave.play=se30_play;p->wave.stop=se30_silence;p->wave.now=audio_ms;
+    }
     load_cache(0);
+    if(quadra_video) {p->reference=1;p->color_base=16;}
 #ifdef M7_REFERENCE
     p->reference=1;
 #endif
@@ -204,7 +219,16 @@ Box guest_frame(Surface *s,int key,int x,int y,int pressed,unsigned ticks,volati
     if(key==-1) p->stop=ABORTED;
     if(!p->stop&&p->ne.active) {
         if(s) p->ne.screen=*s;
-        ne_clock(p,(ticks?ticks:rom_ticks())*1000u/60);
+        ne_clock(p,win_ms(ticks?ticks:rom_ticks()));
+        /* The DOS console supplies uppercase key codes and a modifier
+           bitmap. Desktop callers already supply translated characters. */
+        if(keys&&p->ne.edit.owner&&key>='A'&&key<='Z'&&(!(keys[7]&3)||(keys[7]&3)==3)) key+=32;
+        p->ne.alternate=keys&&!!(keys[7]&4);
+        if(keys) {
+            p->ne.keys[16]=keys[7]&1?128:0;
+            p->ne.keys[17]=(keys[7]&0x88)||(keys[6]&128)?128:0;
+            p->ne.keys[18]=keys[7]&4?128:0;
+        }
         ne_input(p,key,x,y,pressed);
         pc_run(p,256);
         se30_tone(p->ne.beep?1356:0);
@@ -243,7 +267,14 @@ Box guest_frame(Surface *s,int key,int x,int y,int pressed,unsigned ticks,volati
     Box dirty={0};
     if(!s) { if(p->stop) release(p); }
     else if(p->stop) { finish(p);dirty=SCREEN; }
-    else if(p->ne.active) dirty=ne_draw(p,s);
+    else if(p->ne.active) {
+        /* Batch repaints across CPU slices until idle or the next
+           presentation deadline. A modal wait must always be visible. */
+        if(p->waiting||!frames||ticks-draw_ticks>=(p->wave.playing?24u:8u)) {
+            dirty=ne_draw(p,s);
+            if(dirty.w) {frames++;draw_ticks=ticks;}
+        }
+    }
     else {
         se30_tone((p->speaker&3)==3?p->pit:0);
         if(p->pending||p->dirty_all) {
@@ -263,6 +294,20 @@ Box guest_frame(Surface *s,int key,int x,int y,int pressed,unsigned ticks,volati
         trace[50]=p->ne.arena;trace[51]=p->ne.last_api;
         trace[52]=p->ne.captured;trace[53]=hash(p->ne.title);
         trace[54]=(uintptr_t)&p->ne.seen;trace[55]=NE_APIS;
+        trace[56]=p->ne.time_reads;trace[57]=p->ne.last_time;
+        trace[58]=p->ne.interval;trace[59]=p->ne.time;
+        trace[60]=p->ne.edit.len;trace[61]=p->ne.edit.mark;trace[62]=p->ne.edit.pos;
+        trace[63]=p->ne.edit.modified;trace[64]=(uintptr_t)p->ne.edit.text;trace[65]=p->ne.edit.first;
+        trace[74]=p->wave.playing;trace[75]=p->wave.pos;trace[76]=p->wave.opened;
+        trace[77]=pcm_refills;trace[78]=p->wave.length;trace[79]=!!p->media.vol;
+        trace[80]=p->mci.open;trace[81]=p->mci.bytes;trace[82]=p->mci.pos;
+        trace[83]=p->ne.disabled;trace[84]=p->ne.focus;trace[85]=p->ne.used;
+        trace[70]=p->ne.format;trace[71]=p->ne.clip_handle;
+        trace[72]=p->ne.scroll[0][2];trace[73]=p->ne.scroll[1][2];
+        trace[66]=(uintptr_t)p->ne.control;
+        trace[67]=sizeof(WControl);
+        trace[68]=(uintptr_t)p->ne.control[0].text-(uintptr_t)p->ne.control;
+        trace[69]=(uintptr_t)&p->ne.control[0].id-(uintptr_t)p->ne.control;
     }
     trace[37]=p->accelerated;
     trace[38]=p->native_steps;trace[39]=p->compiled;trace[40]=p->bails;

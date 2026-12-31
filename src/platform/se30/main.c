@@ -79,6 +79,8 @@ void se30_main(uint8_t *screen, volatile const uint8_t *keys,
     Surface video={screen,512,342,64,1};
     Surface scene=video;
     scene.pixels=(uint8_t *)0x110000; /* Private RAM between kernel and stack. */
+    extern int quadra_init(Surface *,Surface *);
+    if(!quadra_init(&video,&scene)) { *(volatile unsigned *)0xf0000=0x57363851;return; }
     if(!desktop_init(&d,scene) || !display_init(&display,video,scene)) return;
     Box dirty=d.dirty;
     if(hd) {
@@ -102,7 +104,7 @@ void se30_main(uint8_t *screen, volatile const uint8_t *keys,
     unsigned prev=read_keys(keys),position=*mouse,speed=app.sensitivity;
     int held=(*button&128)==0,visible=0,typing=0;
     state[2]=state[4]=0;
-    state[3]=(uintptr_t)screen;
+    state[3]=(uintptr_t)video.pixels;
     state[5]=3; /* bit 0 focus, bit 1 open, bits 2-3 capture, bit 5 pressed */
     state[6]=position;
     state[7]=(unsigned)((d.window[COUNTER].y<<16)|d.window[COUNTER].x);
@@ -111,6 +113,10 @@ void se30_main(uint8_t *screen, volatile const uint8_t *keys,
     state[12]=app.sensitivity; state[13]=state[14]=state[15]=state[16]=0;
     state[67]=0;
     if(hd) pm_trace(state);
+#ifdef WIN68K_ROW_BENCH
+    extern void bench_rows(Surface *,volatile unsigned *);
+    bench_rows(&video,state+160);
+#endif
     state[0]=0x57363843; /* W68C: first frame complete */
     for(;;) {
         int pending=hd&&task_busy();

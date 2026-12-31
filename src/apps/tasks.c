@@ -34,6 +34,7 @@ static void focus(int id) {
     ui_reset();
     pm.clickId=-1;
     app.mode=id;
+    for(int j=0;j<2;j++) if(wins[j]) wins[j]->inactive=id!=WIN16+j;
     if(id==PROGMAN) return;
     if(guest_id(id)&&window_for(id)&&window_for(id)->mode==2) window_for(id)->mode=1;
     minimized&=~(1u<<id);
@@ -161,7 +162,7 @@ static void paint_win16(Surface *s,int id) {
             ui_rect(x+ui_width(caption,0),y+14,ui_width(letter,0),1,INK);
         }
     }
-    ne_menu(win,s,intersect(SCREEN,b));
+    ne_menu(win,s,SCREEN);
     ui_clip(SCREEN);
 }
 Box task_paint(Surface *s,int front) {
@@ -230,7 +231,13 @@ static int hit(int x,int y) {
     }
     for(int i=count-1;i>=0;i--) {
         int id=order[i];
-        if(!(minimized>>id&1)&&inside(bounds(id),x,y)) return id;
+        if(minimized>>id&1) continue;
+        if(guest_id(id)&&window_for(id)->menu_open) {
+            NE *w=window_for(id);
+            for(unsigned j=0;j<w->menu_count;j++)
+                if(w->item[j].parent==w->menu_open&&inside(ne_item(w,j),x,y)) return id;
+        }
+        if(inside(bounds(id),x,y)) return id;
     }
     return PROGMAN;
 }

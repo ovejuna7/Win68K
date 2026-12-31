@@ -30,8 +30,24 @@ static unsigned new_selector(NE *n) {
    Reallocation may reuse its own extent, including overlapping moves. */
 static unsigned hole(PC *p,int local,unsigned size,NEBlock *skip) {
     NE *n=&p->ne;
-    NEBlock *blocks=local?n->local:n->global;
+    int lib=local&&n->dll.local&&p->s[DS]==n->dll.data;
+    NEBlock *blocks=lib?n->dll.local:local?n->local:n->global;
     unsigned first=local?n->top:n->arena,limit=local?n->top+n->heap:p->capacity,best=0;
+    if(lib) {first=n->dll.local_base;limit=first+n->dll.heap;}
+    /* A task with a second DGROUP can extend its heap at the low
+       frontier. Allocate global blocks downwards from the high end. */
+    if(!local&&n->dll.local&&size) {
+        while(limit>=first&&limit-first>=size) {
+            unsigned high=first,next=first;
+            for(NEBlock *b=blocks;b<blocks+NE_BLOCKS;b++) {
+                if(b==skip||!b->handle||b->base>=limit||b->base<first) continue;
+                if(b->base+b->size>high) {high=b->base+b->size;next=b->base;}
+            }
+            if(high<=limit-size) return limit-size;
+            limit=next;
+        }
+        return 0;
+    }
     while(first<limit) {
         unsigned end=limit,next=limit;
         for(NEBlock *b=blocks;b<blocks+NE_BLOCKS;b++) {
@@ -44,33 +60,77 @@ static unsigned hole(PC *p,int local,unsigned size,NEBlock *skip) {
     }
     return size?0:best;
 }
-static unsigned heap_call(PC *p,unsigned api,unsigned a) {
+/* The header describes the initial heap. Grow only into unowned
+   contiguous bytes, preserving every existing near pointer and selector. */
+static unsigned grow_local(PC *p,unsigned size,NEBlock *skip) {
+    NE *n=&p->ne;
+    int lib=n->dll.local&&p->s[DS]==n->dll.data;
+    unsigned start=lib?n->dll.local_base:n->top;
+    for(unsigned i=0;i<NE_BLOCKS;i++) {
+        NEBlock *b=(lib?n->dll.local:n->local)+i;
+        if(b!=skip&&b->handle&&start<b->base+b->size) start=b->base+b->size;
+    }
+    if(start+size>65535) return 0;
+    for(unsigned i=0;i<n->nseg;i++) {
+        NESegment *d=n->seg+i;
+        if(d->sel!=(lib?n->dll.data:n->data)) continue;
+        unsigned end=d->base+start+size;
+        /* DLL near pointers survive movement of their selector. Leave
+           the existing region intact until all bounds have been checked. */
+        if(lib&&((d->base+d->size+15)&~15u)<n->arena) {
+            unsigned dest=(n->arena+15)&~15u;
+            end=dest+start+size;
+            if(end>p->capacity||start+size<d->size) return 0;
+            for(unsigned j=0;j<NE_BLOCKS;j++)
+                if(n->global[j].handle&&n->global[j].base<end) return 0;
+            move_bytes(p->ram+dest,p->ram+d->base,d->size);
+            d->base=dest;
+        }
+        if(((d->base+d->size+15)&~15u)<n->arena||end>p->capacity) return 0;
+        for(unsigned j=0;j<NE_BLOCKS;j++)
+            if(n->global[j].handle&&n->global[j].base<end) return 0;
+        if(d->size<start+size) d->size=start+size;
+        if(lib) n->dll.heap=start+size-n->dll.local_base;
+        else n->heap=start+size-n->top;
+        if(n->arena<end) n->arena=(end+15)&~15u;
+        return start;
+    }
+    return 0;
+}
+static unsigned heap_op(PC *p,unsigned api,unsigned h,unsigned size,unsigned flags) {
     NE *n=&p->ne;
     int local=api<=W_LOCALCOMPACT;
-    NEBlock *blocks=local?n->local:n->global,*b=0;
-    unsigned h=word(p,a),size=0,flags=0;
+    int lib=local&&n->dll.local&&p->s[DS]==n->dll.data;
+    NEBlock *blocks=lib?n->dll.local:local?n->local:n->global,*b=0;
     int alloc=api==W_LOCALALLOC||api==W_GLOBALALLOC;
     int resize=api==W_LOCALREALLOC||api==W_GLOBALREALLOC;
     if(api==W_LOCALCOMPACT||api==W_GLOBALCOMPACT) return hole(p,local,0,0);
-    if(resize) h=word(p,a+(local?4:6));
     for(unsigned i=0;i<NE_BLOCKS;i++) {
         NEBlock *x=blocks+i;
         if(alloc?!x->handle:(h&&x->handle&&(x->handle==h||
            (api==W_LOCALHANDLE&&x->base==h)||(!local&&x->sel==h)))) {b=x;break;}
     }
     if(!b) {
+        if(h&&!local) for(unsigned i=0;i<n->nres;i++) if(n->res[i].sel==h) {
+            if(api==W_GLOBALLOCK) return pack(0,h);
+            if(api==W_GLOBALSIZE) return n->res[i].size;
+            if(api==W_GLOBALHANDLE||api==W_GLOBALHANDLENORIP) return pack(h,h);
+        }
         if(api==W_GLOBALHANDLE||api==W_GLOBALHANDLENORIP)
             for(unsigned i=0;i<n->nseg;i++) if(n->seg[i].sel==h) return pack(h,h);
         return api==W_LOCALFREE||api==W_GLOBALFREE?h:0;
     }
     if(alloc||resize) {
-        size=local?word(p,a+2*resize):farval(p,a+2*resize);
-        flags=word(p,a+(resize?0:local?2:4));
+        if(local&&resize&&!size&&(flags&2)&&(b->flags&2)&&!b->locks) {
+            b->size=b->base=0;return h;
+        }
         if(!size||size>65536||b->locks) return 0;
         size=(size+1)&~1u;
         unsigned pos=hole(p,local,size,b);
+        if(!pos&&local&&(alloc||(b->flags&2)||(flags&2))) pos=grow_local(p,size,b);
         if(!pos) return 0;
-        unsigned base=local?ne_map(p,n->data,0,n->top+n->heap,1):0;
+        unsigned base=lib?ne_map(p,n->dll.data,0,n->dll.local_base+n->dll.heap,1):
+                      local?ne_map(p,n->data,0,n->top+n->heap,1):0;
         if(local&&!base) return 0;
         if(alloc) {
             unsigned sel=new_selector(n);
@@ -93,7 +153,7 @@ static unsigned heap_call(PC *p,unsigned api,unsigned a) {
         if(b->locks) return h;
         *b=(NEBlock){0};return 0;
     case W_LOCALLOCK:case W_GLOBALLOCK:case W_GLOBALWIRE:case W_GLOBALFIX:case W_GLOBALPAGELOCK:
-        if(b->locks==255) return 0;
+        if(!b->size||b->locks==255) return 0;
         if((b->flags&2)||api==W_GLOBALPAGELOCK) b->locks++;
         if(api==W_GLOBALPAGELOCK) return b->locks;
         return local?b->base:pack(0,b->sel);
@@ -105,6 +165,19 @@ static unsigned heap_call(PC *p,unsigned api,unsigned a) {
     case W_LOCALHANDLE:return b->handle;
     default:return pack(b->handle,b->sel);
     }
+}
+static unsigned heap_call(PC *p,unsigned api,unsigned a) {
+    int local=api<=W_LOCALCOMPACT,resize=api==W_LOCALREALLOC||api==W_GLOBALREALLOC;
+    unsigned size=0,flags=0;
+    if(resize||api==W_LOCALALLOC||api==W_GLOBALALLOC) {
+        size=local?word(p,a+2*resize):farval(p,a+2*resize);
+        flags=word(p,a+(resize?0:local?2:4));
+    }
+    unsigned h=word(p,a+(resize?(local?4:6):0));
+    unsigned value=heap_op(p,api,h,size,flags);
+    if(local&&h==p->ne.edit.handle&&value&&api==W_LOCALREALLOC) p->ne.edit.text=0;
+    if(h==p->ne.edit.handle&&api==W_LOCALFREE&&!value) p->ne.edit.text=0;
+    return value;
 }
 static unsigned resource(NE *n,unsigned type,unsigned id) {
     for(unsigned i=0;i<n->nres;i++)
@@ -146,6 +219,7 @@ static unsigned res_call(PC *p,unsigned api,unsigned a) {
         if(!h||h>n->nres) return 0;
         unsigned i=h-1;
         if(api==W_SIZEOFRESOURCE) return n->res[i].size;
+        if(n->res[i].size>65536||!ne_materialize(p,i)) return 0;
         if(!n->res[i].uses) n->res[i].sel=new_selector(n);
         if(!n->res[i].sel||n->res[i].uses==65535) return 0;
         n->res[i].uses++;
@@ -158,23 +232,86 @@ static unsigned res_call(PC *p,unsigned api,unsigned a) {
     }
     return api==W_FREERESOURCE?h:0;
 }
+/* OpenFile shares the DOS handle table. Destructive operations are
+   limited to fresh exchange files through pc_create_output. */
+static unsigned open_file16(PC *p,unsigned a) {
+    unsigned mode=word(p,a),of=mapped(p,farval(p,a+2),136,1);
+    if(!of) return 65535;
+    char path[128];
+    unsigned len=0,err=0,handle=65535;
+    if(mode&0x8000) {
+        while(len<128&&(path[len]=p->ram[of+8+len])) len++;
+    } else {
+        unsigned src=farval(p,a+6);
+        while(len<128) {
+            unsigned b=mapped(p,src,len+1,0);
+            if(!b) {err=87;break;}
+            if(!(path[len]=p->ram[b+len])) break;
+            len++;
+        }
+    }
+    if(err||!len||len==128) err=87;
+    else {
+        p->ram[of]=136;p->ram[of+1]=0;
+        for(unsigned i=0;i<=len;i++) p->ram[of+8+i]=path[i];
+        if(mode&0x100) handle=0; /* parse only */
+        else if(mode&0x200) err=5;
+        else if(mode&0x1000) {
+            err=pc_create_output(p,path);
+            if(!err) handle=13;
+        } else if((mode&3)&&!(mode&0x4000)) err=5;
+        else {
+            unsigned count=p->ne.handles?p->ne.handles-5:8;
+            err=4;
+            for(unsigned i=0;i<count&&i<8;i++) if(!p->files[i].vol) {
+                err=pc_open(p,p->files+i,path);
+                if(!err) {
+                    handle=5+i;
+                    if(mode&0x4000) close_file(p->files+i);
+                }
+                break;
+            }
+        }
+    }
+    putw16(p,of+2,err);
+    return handle;
+}
 static unsigned file_call(PC *p,unsigned api,unsigned a) {
     if(api==W__LCREAT) {
         char path[64];
         if(word(p,a)||string(p,a+2,path,sizeof path)<1||pc_create_output(p,path)) return 65535;
         return 13;
     }
+    unsigned capacity=p->out_bitmap?65536:sizeof p->output_file;
+    uint8_t *buffer=p->out_bitmap?p->ram+p->bitmap_stage:p->output_file;
+    if(api==W__LLSEEK&&word(p,a+6)==13&&p->out_name[0]&&p->out_bitmap) {
+        unsigned mode=word(p,a),base=mode==1?p->out_pos:mode==2?p->out_size:0;
+        int32_t delta=(int32_t)farval(p,a+2);
+        if(mode>2||p->out_size>capacity||delta<-(int32_t)base||delta>(int32_t)(capacity-base)) return ~0u;
+        return p->out_pos=base+delta;
+    }
     if(api==W__LCLOSE&&word(p,a)==13&&p->out_name[0]) {
-        const char *error=save_text(p->vol+p->out_drive,p->out_name,p->output_file,p->out_size,0);
-        p->out_name[0]=0;return error?65535:0;
+        const char *error=p->out_size>capacity?"Write failed":
+            p->out_bitmap?save_bitmap(p->vol+p->out_drive,p->out_name,buffer,p->out_size):
+            save_text(p->vol+p->out_drive,p->out_name,buffer,p->out_size,0);
+        if(p->out_bitmap&&p->ne.arena==p->bitmap_stage+65536) {
+            p->ne.arena=p->bitmap_stage;p->bitmap_stage=0;
+        }
+        p->out_name[0]=0;p->out_bitmap=0;return error?65535:0;
     }
     int huge=api==W__HREAD||api==W__HWRITE;
     unsigned size=huge?farval(p,a):word(p,a);
     if(api==W__LWRITE||api==W__HWRITE) {
-        if(word(p,a+(huge?8:6))!=13||!p->out_name[0]||size>sizeof p->output_file-p->out_size) return huge?~0u:65535;
+        if(word(p,a+(huge?8:6))!=13||!p->out_name[0]) return huge?~0u:65535;
         unsigned src=ptr(p,a+(huge?4:2),size,0);
-        if(!src) return huge?~0u:65535;
-        move_bytes(p->output_file+p->out_size,p->ram+src,size);p->out_size+=size;
+        if(!src||p->out_size>capacity||size>capacity-p->out_pos||
+           !fat_room(p->vol+p->out_drive,p->out_pos+size)) {
+            p->out_size=capacity+1; /* Close must discard the entire staged file. */
+            return huge?~0u:65535;
+        }
+        if(p->out_pos>p->out_size) memset(buffer+p->out_size,0,p->out_pos-p->out_size);
+        move_bytes(buffer+p->out_pos,p->ram+src,size);p->out_pos+=size;
+        if(p->out_size<p->out_pos||!size) p->out_size=p->out_pos;
         return size;
     }
     if(api==W__LOPEN) {
@@ -201,7 +338,8 @@ static unsigned file_call(PC *p,unsigned api,unsigned a) {
     unsigned d=ptr(p,a+2,count,1);
     return d?(uint16_t)read_file(f,p->ram+d,count):65535;
 }
-static const char *const libs[]={"KERNEL","USER","GDI","KEYBOARD","TOOLHELP"};
+static const char *const libs[]={"KERNEL","USER","GDI","KEYBOARD","TOOLHELP","COMMDLG","SHELL"};
+_Static_assert(sizeof libs/sizeof *libs==sizeof ((NE *)0)->lib_refs/sizeof(uint16_t),"module reference counts");
 static unsigned module_call(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;
     unsigned h=word(p,a);
@@ -213,7 +351,7 @@ static unsigned module_call(PC *p,unsigned api,unsigned a) {
         int dot=0;
         while(name[dot]&&name[dot]!='.') dot++;
         int ext=name[dot];name[dot]=0;
-        for(unsigned i=0;i<5;i++) if(!compare(name,libs[i])) {
+        for(unsigned i=0;i<sizeof libs/sizeof *libs;i++) if(!compare(name,libs[i])) {
             if(api==W_LOADLIBRARY) n->lib_refs[i]++;
             return 0x200+i;
         }
@@ -236,14 +374,14 @@ static unsigned module_call(PC *p,unsigned api,unsigned a) {
         }
         if(dll->refs==dll->pinned) return 0;
         if(!--dll->refs) {
-            n->arena=dll->base;
+            if(n->arena==((dll->base+n->seg[n->nseg-1].size+1)&~1u)) n->arena=dll->base;
             n->seg[--n->nseg]=(NESegment){0};
             *dll=(NELeaf){0};
         }
         return 1;
     }
     unsigned j=h-0x200;
-    if(j>=5) return 0;
+    if(j>=sizeof libs/sizeof *libs) return 0;
     if(api==W_GETMODULEUSAGE) return n->lib_refs[j]+1;
     if(api==W_GETPROCADDRESS) {
         int named=!!word(p,a+2);
@@ -261,8 +399,10 @@ static unsigned module_call(PC *p,unsigned api,unsigned a) {
 }
 
 /* A task-local profile overlay. The supplied boot volume is never edited. */
+/* Shared until reboot. Store only copied strings, never guest pointers. */
+enum { PROFILE_SLOTS=24 };
+static struct {char path[64],section[40],key[40],value[80];} profile[PROFILE_SLOTS];
 static unsigned profile_call(PC *p,unsigned api,unsigned a) {
-    NE *n=&p->ne;
     char path[64]="WIN.INI",section[40],key[40],fallback[80]="";
     int write=api==W_WRITEPROFILESTRING||api==W_WRITEPRIVATEPROFILESTRING;
     int number=api==W_GETPROFILEINT||api==W_GETPRIVATEPROFILEINT;
@@ -271,26 +411,45 @@ static unsigned profile_call(PC *p,unsigned api,unsigned a) {
         a+=4;
     }
     unsigned offset=write?4:number?2:10;
-    if(!farval(p,a+offset)||!farval(p,a+offset+4)||
-       string(p,a+offset,key,sizeof key)<1||string(p,a+offset+4,section,sizeof section)<1) return 0;
+    if(!farval(p,a+offset+4)||string(p,a+offset+4,section,sizeof section)<1) return 0;
+    /* Expose the built-in driver through the Win16 profile interface.
+       Enumeration results include the final double NUL. */
+    int drivers=!compare(path,"SYSTEM.INI")&&!compare(section,"MCI");
+    int extensions=!compare(path,"WIN.INI")&&!compare(section,"MCI Extensions");
+    const char *item=drivers?"WaveAudio":"wav";
+    if(!farval(p,a+offset)) {
+        if(write||number||(!drivers&&!extensions)) return 0;
+        unsigned cap=word(p,a);
+        if(cap<2) return 0;
+        unsigned dest=mapped(p,farval(p,a+2),cap,1);
+        if(!dest) return 0;
+        unsigned len=0;
+        while(item[len]&&len+2<cap) {p->ram[dest+len]=item[len];len++;}
+        p->ram[dest+len]=p->ram[dest+len+1]=0;
+        return len+!item[len];
+    }
+    if(string(p,a+offset,key,sizeof key)<1) return 0;
+    if(!number&&!write&&(drivers||extensions)&&!compare(item,key))
+        return copy_out(p,farval(p,a+2),drivers?"MCIWAVE.DRV":"WaveAudio",word(p,a));
     int slot=-1,unused=-1;
-    for(int i=0;i<8;i++) {
-        if(!n->profile[i].key[0]) unused=i;
-        else if(!compare(path,n->profile[i].path)&&!compare(section,n->profile[i].section)&&
-                !compare(key,n->profile[i].key)) {slot=i;break;}
+    for(int i=0;i<PROFILE_SLOTS;i++) {
+        if(!profile[i].key[0]) unused=i;
+        else if(!compare(path,profile[i].path)&&!compare(section,profile[i].section)&&
+                !compare(key,profile[i].key)) {slot=i;break;}
     }
     if(write) {
-        if(!farval(p,a)) {if(slot>=0) n->profile[slot].key[0]=0;return 1;}
+        if(!farval(p,a)) {if(slot>=0) profile[slot].key[0]=0;return 1;}
         if(slot<0) slot=unused;
-        if(slot<0||string(p,a,n->profile[slot].value,sizeof fallback)<0) return 0;
-        for(int j=0;(n->profile[slot].key[j]=key[j])!=0;j++) {}
-        for(int j=0;(n->profile[slot].section[j]=section[j])!=0;j++) {}
-        for(int j=0;(n->profile[slot].path[j]=path[j])!=0;j++) {}
+        if(slot<0||string(p,a,fallback,sizeof fallback)<0) return 0;
+        for(int j=0;(profile[slot].value[j]=fallback[j])!=0;j++) {}
+        for(int j=0;(profile[slot].key[j]=key[j])!=0;j++) {}
+        for(int j=0;(profile[slot].section[j]=section[j])!=0;j++) {}
+        for(int j=0;(profile[slot].path[j]=path[j])!=0;j++) {}
         return 1;
     }
     if(number) {
         if(slot<0) return word(p,a);
-        char *s=n->profile[slot].value;
+        char *s=profile[slot].value;
         int neg=*s=='-';
         unsigned value=0;
         if(neg) s++;
@@ -298,7 +457,7 @@ static unsigned profile_call(PC *p,unsigned api,unsigned a) {
         return (uint16_t)(neg?-value:value);
     }
     if(slot<0&&farval(p,a+6)&&string(p,a+6,fallback,sizeof fallback)<0) return 0;
-    return copy_out(p,farval(p,a+2),slot<0?fallback:n->profile[slot].value,word(p,a));
+    return copy_out(p,farval(p,a+2),slot<0?fallback:profile[slot].value,word(p,a));
 }
 
 /* Aliases track a live descriptor, never a captured machine pointer.

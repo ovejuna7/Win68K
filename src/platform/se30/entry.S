@@ -59,3 +59,32 @@ anchor_mouse:
     .incbin "src/winfile/LICENSE"
     .byte 0
     .balign 4
+
+/* Preserve the ROM's level-1 vector and its exception frame. */
+    .bss
+    .balign 4
+pcm_original:
+    .space 4
+    .text
+    .global pcm_hook,pcm_unhook
+pcm_hook:
+    move.w %sr,%d0
+    ori.w #0x0700,%sr
+    movec %vbr,%a0
+    move.l 100(%a0),pcm_original
+    move.l #pcm_service,100(%a0)
+    move.w %d0,%sr
+    rts
+pcm_unhook:
+    move.w %sr,%d0
+    ori.w #0x0700,%sr
+    movec %vbr,%a0
+    move.l pcm_original,100(%a0)
+    move.w %d0,%sr
+    rts
+pcm_service:
+    movem.l %d0-%d1/%a0-%a1,-(%sp)
+    jsr pcm_interrupt
+    movem.l (%sp)+,%d0-%d1/%a0-%a1
+    move.l pcm_original,-(%sp)
+    rts

@@ -3,6 +3,11 @@
 static unsigned menu_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
     NE *n=&p->ne;
     unsigned h=word(p,a+bytes-2),flags=word(p,a);
+    if(api==W_GETSYSTEMMENU) {
+        if(h!=WINDOW||!n->window.w) return 0;
+        n->system_menu=!flags;
+        return flags?0:0x340;
+    }
     if(api==W_CREATEMENU||api==W_CREATEPOPUPMENU) {
         if(n->menu_count||n->menu_created) return 0;
         return n->menu_created=0x300;
@@ -13,6 +18,16 @@ static unsigned menu_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
     }
     if(api==W_GETMENUCHECKMARKDIMENSIONS) return pack(12,12);
     unsigned parent=h-0x300;
+    if(parent==64) {
+        if(!n->system_menu) return 0;
+        if(api==W_ISMENU) return 1;
+        if(api==W_GETMENUITEMCOUNT) return 1;
+        if(api==W_GETMENUITEMID) return flags?65535:0xf060;
+        if(api==W_GETMENUSTATE) return word(p,a+2)==((flags&1024)?0:0xf060)?0:65535;
+        if(api==W_GETMENUSTRING&&word(p,a+8)==((flags&1024)?0:0xf060))
+            return copy_out(p,farval(p,a+4),"Close",word(p,a+2));
+        return 0;
+    }
     if(!(n->menu_created||n->menu)||parent>n->menu_count||
        (parent&&!(n->item[parent-1].flags&16))) return api==W_GETMENUITEMCOUNT?65535:0;
     if(api==W_ISMENU) return 1;
@@ -28,7 +43,7 @@ static unsigned menu_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         char label[32]={0};
         if(farval(p,a)&&string(p,a,label,32)<0) return 0;
         if(api==W_INSERTMENU) {
-            if(n->menu_count==24) return 0;
+            if(n->menu_count==NE_MENU) return 0;
             for(unsigned j=n->menu_count;j>i;j--) {
                 n->item[j]=n->item[j-1];
                 if(n->item[j].parent>i) n->item[j].parent++;
@@ -40,7 +55,7 @@ static unsigned menu_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         n->dirty=1;return 1;
     }
     if(api==W_APPENDMENU) {
-        if(n->menu_count>=24||word(p,a+6)&(4|16|256)) return 0;
+        if(n->menu_count>=NE_MENU||word(p,a+6)&(4|16|256)) return 0;
         unsigned i=n->menu_count;
         n->item[i].flags=word(p,a+6);n->item[i].id=word(p,a+4);n->item[i].parent=parent;
         n->item[i].label[0]=0;
@@ -50,7 +65,8 @@ static unsigned menu_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
     unsigned item=word(p,a+bytes-4),pos=0;
     if(api==W_GETSUBMENU||api==W_GETMENUITEMID) flags=1024;
     for(unsigned i=0;i<n->menu_count;i++) {
-        if(n->item[i].parent!=parent) continue;
+        /* A by-command lookup on the root also searches its submenus. */
+        if(n->item[i].parent!=parent&&(parent||api==W_GETMENUITEMCOUNT||(flags&1024))) continue;
         unsigned index=pos++;
         if(api==W_GETMENUITEMCOUNT||item!=((flags&1024)?index:n->item[i].id)) continue;
         unsigned old=n->item[i].flags;
@@ -77,6 +93,27 @@ static unsigned menu_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
     if(api==W_GETMENUITEMCOUNT) return pos;
     return api==W_GETMENUSTATE||api==W_GETMENUITEMID||api==W_ENABLEMENUITEM||api==W_CHECKMENUITEM?65535:0;
 }
+/* Text is shared with native editors. Guest selectors and bitmap objects
+   remain per-task. Materialize CF_TEXT only when a handle is requested. */
+static unsigned available_format(NE *n) {
+    return n->format?n->format:n->edit.clip&&n->edit.clip[0]?1:0;
+}
+static unsigned clipboard_text(PC *p) {
+    NE *n=&p->ne;
+    if(n->text_copy) return n->text_copy;
+    unsigned len=0;
+    while(len<16384&&n->edit.clip[len]) len++;
+    unsigned sel=heap_op(p,W_GLOBALALLOC,0,len+1,66);
+    if(!sel) return 0;
+    unsigned dest=ne_map(p,sel,0,len+1,1);
+    if(!dest) {heap_op(p,W_GLOBALFREE,sel,0,0);return 0;}
+    memcpy(p->ram+dest,n->edit.clip,len+1);
+    return n->text_copy=sel;
+}
+static void release_text(PC *p) {
+    NE *n=&p->ne;
+    if(n->text_copy&&!heap_op(p,W_GLOBALFREE,n->text_copy,0,0)) n->text_copy=0;
+}
 static unsigned clipboard_call(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;
     unsigned h=word(p,a);
@@ -85,23 +122,36 @@ static unsigned clipboard_call(PC *p,unsigned api,unsigned a) {
         n->opened=1;n->opener=h;return 1;
     }
     if(api==W_CLOSECLIPBOARD) {
-        h=n->opened;n->opened=n->opener=0;return h;
+        release_text(p);h=n->opened;n->opened=n->opener=0;return h;
     }
     if(api==W_GETOPENCLIPBOARDWINDOW) return n->opener;
     if(api==W_GETCLIPBOARDOWNER) return n->clip_owner;
-    if(api==W_COUNTCLIPBOARDFORMATS) return !!n->format;
-    if(api==W_ISCLIPBOARDFORMATAVAILABLE) return h&&h==n->format;
+    if(api==W_COUNTCLIPBOARDFORMATS) return !!available_format(n);
+    if(api==W_ISCLIPBOARDFORMATAVAILABLE) return h&&h==available_format(n);
     if(!n->opened) return 0;
     if(api==W_EMPTYCLIPBOARD) {
+        release_text(p);if(n->edit.clip) n->edit.clip[0]=0;
         n->format=n->clip_handle=0;n->clip_owner=n->opener;return 1;
     }
     if(api==W_SETCLIPBOARDDATA) {
         unsigned type=word(p,a+2);
         if(!type||!h||(!ne_map(p,h,0,1,0)&&obj_type(n,h)!=BITMAP)) return 0;
+        if(type==1&&n->edit.clip) {
+            unsigned bytes=heap_op(p,W_GLOBALSIZE,h,0,0),len=0;
+            if(bytes>16385) bytes=16385;
+            unsigned source=bytes?ne_map(p,h,0,bytes,0):0;
+            if(!source) return 0;
+            while(len<bytes&&p->ram[source+len]) len++;
+            if(len==bytes) return 0;
+            memcpy(n->edit.clip,p->ram+source,len+1);
+        }
         n->format=type;n->clip_handle=h;return h;
     }
-    if(api==W_GETCLIPBOARDDATA) return h==n->format?n->clip_handle:0;
-    return !h?n->format:0;
+    if(api==W_GETCLIPBOARDDATA) {
+        if(h==1&&!n->format&&available_format(n)==1) return clipboard_text(p);
+        return h==n->format?n->clip_handle:0;
+    }
+    return !h?available_format(n):0;
 }
 static unsigned controls(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;

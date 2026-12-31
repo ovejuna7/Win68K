@@ -64,7 +64,7 @@ void load_cache(unsigned count) {
         trace[35]=hits;trace[36]=reads;
         return;
     }
-    cache=count==2880?(Sector *)0x500000:(Sector *)0x120000;
+    cache=count==2880?(Sector *)0x500000:(Sector *)0x140000;
     trace[34]=count;
     hits=reads=0;
     for(unsigned i=0;i<count;i++) tags[i]=0;

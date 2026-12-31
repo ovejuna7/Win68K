@@ -9,6 +9,22 @@ enum { ES,CS,SS,DS };
 enum { CF=1,PF=4,AF=16,ZF=64,SF=128,TF=256,IFL=512,DF=1024,OF=2048 };
 enum { RUNNING,DONE,BAD_OP,BAD_MEM,BAD_INT,BAD_PORT,DIVIDE,ABORTED,LOAD_ERROR,BAD_API };
 enum { COMPACT_RAM=136*1024, RAM=384*1024, FULL_RAM=640*1024, CGA=0xb8000, HGC=0xb0000 };
+typedef struct {
+    double st[8];
+    uint16_t control,status,depth,installed,interrupt;
+    uint32_t handler;
+} Numeric;
+typedef struct {
+    uint32_t header,callback,rate,pos,length,epoch,source;
+    uint16_t opened,playing;
+    int (*play)(const uint8_t *,unsigned,unsigned);
+    void (*stop)(void);
+    unsigned (*now)(void);
+} WaveOutput;
+typedef struct {
+    unsigned open,start,rate,bytes,pos,units,notify;
+    char path[128],alias[64];
+} MCIAudio;
 typedef struct {uint16_t tag[128],key[128],capacity,used;} WPQ;
 /* A decoded stream of word transfers, with constant index increments. */
 typedef struct {
@@ -21,15 +37,17 @@ typedef struct {
     uint16_t r[8],s[4],ip,flags,start,psp;
     unsigned steps,stop,code,detail;
     Volume *vol;
-    File files[8];
+    File files[8],media;
+    WaveOutput wave;MCIAudio mci;
+    uint16_t high[8];
     int drive;
     unsigned folder,end,dta,find_index,find_dir,find_drive;
     char pattern[14],out_name[13];
-    unsigned out_drive,out_size;
+    unsigned out_drive,out_size,out_bitmap,out_pos,bitmap_stage;
     union {
         uint8_t out_buf[16384];
         struct { WModal dialogs[3];WPQ queue[4];uint8_t attributes[32][50],output_file[4096];
-                 uint16_t entries[3];uint8_t palette_data[3][1024]; };
+                 Numeric numeric;uint16_t entries[3];uint8_t palette_data[3][1024]; WMenu menu[NE_MENU]; };
     };
     uint16_t block[16],length[16];
     unsigned ticks,waiting,mode,cols,cursor,key[16],head,tail;
@@ -44,7 +62,7 @@ typedef struct {
     uint32_t saved[16];
     unsigned aspect;
     Box view;
-    uint8_t crtc[32],index;
+    uint8_t crtc[32],index,color_base;
     uint8_t dirty[348];
     char output[512];
     unsigned used;
@@ -85,6 +103,8 @@ static inline void wr(PC *p,unsigned a,unsigned x) {
 }
 static inline void putw16(PC *p,unsigned a,unsigned x) { wr(p,a,x); wr(p,a+1,x>>8); }
 unsigned ne_leaf(PC *,const char *,int);
+unsigned ne_materialize(PC *,unsigned);
+void pc_win_dos(PC *);
 int ne_load(PC *,File *,unsigned);
 unsigned ne_map(PC *,unsigned,unsigned,unsigned,int);
 int ne_writable(PC *,unsigned,unsigned);
@@ -109,6 +129,7 @@ void pc_out(PC *,unsigned,unsigned);
 unsigned pc_in(PC *,unsigned);
 int bios(PC *,unsigned);
 void pc_run(PC *,unsigned);
+int pc_check_output(PC *,const char *,unsigned,int);
 int pc_create_output(PC *,const char *);
 int pc_open(PC *,File *,const char *);
 int pc_load(PC *,uint8_t *,unsigned,Volume *,int,unsigned,const char *,const char *,unsigned);

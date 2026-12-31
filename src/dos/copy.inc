@@ -115,14 +115,24 @@ const char *copy_file(Volume *src,const Entry *item,Volume *dst,const char *name
     if(!mount(dst,dst->drive)) return "REMOUNT FAILED";
     return status;
 }
-const char *save_text(Volume *v,const char *name,const uint8_t *data,unsigned size,int replace) {
+static const char *save_file83(Volume *v,const char *name,const uint8_t *data,unsigned size,int replace,int bitmap) {
     if(size>COPY_LIMIT) return "FILE TOO LARGE";
     if(!mount(v,v->drive)||!v->writable) return "DISK NOT WRITABLE";
     uint8_t key[11];
-    if(!name83(key,name)||!same(key+8,(const uint8_t *)"TXT",3)) return "USE AN 8.3 TXT NAME";
+    if(!name83(key,name)) return "USE AN 8.3 NAME";
+    if(bitmap) {
+        if(!ram_mode()||replace||v->drive!=EXCHANGE||!same(key+8,(const uint8_t *)"BMP",3))
+            return "USE AN 8.3 BMP NAME";
+    } else if(!same(key+8,(const uint8_t *)"TXT",3)) return "USE AN 8.3 TXT NAME";
     Entry item={.size=size};
     bytes(spool,data,size);
     const char *s=create(v,&item,name,0,replace);
     if(!mount(v,v->drive)) return "REMOUNT FAILED";
     return compare(s,"COPIED")?s:0;
+}
+const char *save_text(Volume *v,const char *name,const uint8_t *data,unsigned size,int replace) {
+    return save_file83(v,name,data,size,replace,0);
+}
+const char *save_bitmap(Volume *v,const char *name,const uint8_t *data,unsigned size) {
+    return save_file83(v,name,data,size,0,1);
 }

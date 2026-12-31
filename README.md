@@ -1,12 +1,20 @@
-# Win68K for Macintosh SE/30
+# Win68K for Macintosh SE/30 and Quadra 700
 
-**0.1.0-alpha10 · Source-only prerelease**
+**0.1.0-alpha11 | Source-only prerelease**
 
 Win68K boots a 512 × 342 monochrome desktop on a 68030 Macintosh with 4 MiB of RAM. No System 7 installation or Windows media is needed for the default build. The desktop includes Program Manager, File Manager, a DOS prompt, Calculator, Notepad, Solitaire and two counter demos.
 
 The original Win16 ClickCount program runs in the checked x86 interpreter. Its Windows calls dispatch to native 68030 services. Selected DOS loops also have a translator. This is an experimental compatibility layer. General Windows 3.1 application compatibility is still a development goal.
 
 [Wine 10.0](third_party/README.md) is the primary reference for the Win16 interfaces. The host tools check KERNEL, USER and GDI against the bundled Wine specifications. The Macintosh runs Win68K's own 68030 implementations. No Wine installation is required.
+
+## New in alpha11
+
+The same disk now boots in MAME on the SE/30 and Quadra 700. The SE/30 keeps its 4 MiB minimum. The Quadra displays the desktop centered in a 640 by 480 indexed color mode. Win16 client surfaces remain monochrome and x86 code runs through the interpreter on the 68040.
+
+Local tests exercised original Win16 versions of Winver, Clock, Notepad, Minesweeper, Solitaire, Calculator, Paintbrush with its companion DLL, Sound Recorder and Media Player. These applications, Microsoft artwork, sounds and Macintosh firmware are separate user inputs. The default disk contains the project's own desktop programs and fixtures.
+
+The 28-program panel reached guest code in eight cases per RAM configuration. Paintbrush ran separately with its DLL. Application tests covered selected actions, including text editing, bitmap save and reopen, and measured WAV playback on the emulated SE/30. Expect incomplete dialogs, slow redraw, limited file handling and some graphical defects. Quadra audio and general color GDI remain open. No Win32 applications are supported.
 
 ## Build on Windows
 
@@ -35,7 +43,12 @@ The builder prints the new folder under `out/private-…/out/se30`. This keeps t
 
 ## Verification and origins
 
-This version passed the [test suite](docs/TESTS.md) on a clean checkout in MAME with 4 MiB and 128 MiB. Two earlier runs crashed in the host emulator. The passing run used two logical processors. This release has not been tested on physical hardware.
+The development build passed test-m61 and test-m89 on rerun. Some earlier attempts crashed in the host emulator. SE/30 tests used 4 and 128 MiB. Quadra 700 tests used 4 and 68 MiB. These are emulator results. Hardware verification of this release is pending.
+
+Expected SHA-256 for locally built default images with the tested tools:
+
+- Win68K-Desktop.dsk — `68fe44f091415dc1194f8a31f5d67841390c1acb929cdbe8adb6ac5a3f1ae795`
+- Win68K-External.dsk — `680005e5f3c22ce27cba89471de639387c88cfed9eede1659ca8f6e138461f25`
 
 Run `Win68K.cmd test-desktop` to replay both drive configurations in MAME. The full Win68K.cmd test-m89 also needs the Visual Studio C++ toolchain with CMake and the Windows SDK, QEMU with qemu-system-m68k, the SE/30 firmware and the four external DOS fixture files listed in [tests](docs/TESTS.md).
 

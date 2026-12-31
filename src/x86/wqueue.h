@@ -11,7 +11,7 @@ static unsigned load_menu(PC *p,unsigned name,int indirect) {
     }
     if(end-a<4||word(p,a)) return 0;
     a+=4+word(p,a+2);n->menu_count=0;
-    while(a<end&&end-a>=2&&n->menu_count<24) {
+    while(a<end&&end-a>=2&&n->menu_count<NE_MENU) {
         unsigned i=n->menu_count++,flags=word(p,a);a+=2;
         n->item[i].flags=flags;n->item[i].parent=parent;
         if(!(flags&16)) {
@@ -38,12 +38,19 @@ static unsigned event_type(unsigned msg) {
 }
 static int post(PC *p,unsigned hwnd,unsigned msg,unsigned wp,unsigned low,unsigned high) {
     NE *n=&p->ne;
+    if(msg==512&&n->used) {
+        unsigned last=n->used-1;
+        if(n->event[last]==msg&&n->param[last][0]==hwnd&&n->param[last][1]==wp) {
+            n->param[last][2]=low;n->param[last][3]=high;n->stamp[last]=n->time;
+            return 1;
+        }
+    }
     if(n->used>=(n->queue_limit?n->queue_limit:NE_EVENTS)) return 0;
     for(unsigned j=0;j<n->used;j++)
-        if((msg==WM_PAINT||msg==275)&&n->event[j]==msg) return 1;
+        if((msg==WM_PAINT||msg==275)&&n->event[j]==msg&&n->param[j][0]==hwnd) return 1;
     unsigned i=n->used++;
     n->new_events|=event_type(msg);n->stamp[i]=n->time;
-    n->event[i]=msg;n->param[i][0]=hwnd;n->param[i][1]=wp;
+    n->priority_post[i]=0;n->event[i]=msg;n->param[i][0]=hwnd;n->param[i][1]=wp;
     n->param[i][2]=low;n->param[i][3]=high;p->waiting=0;
     return 1;
 }
@@ -53,21 +60,34 @@ static void enqueue(PC *p,unsigned msg) {
 static void remove_event(NE *n,unsigned i) {
     n->used--;
     for(;i<n->used;i++) {
-        n->stamp[i]=n->stamp[i+1];n->event[i]=n->event[i+1];
+        n->priority_post[i]=n->priority_post[i+1];n->stamp[i]=n->stamp[i+1];n->event[i]=n->event[i+1];
         for(int j=0;j<4;j++) n->param[i][j]=n->param[i+1][j];
     }
 }
 static unsigned find_event(NE *n,unsigned hwnd,unsigned min,unsigned max) {
-    for(unsigned j=0;j<n->used;j++)
-        if((!hwnd||hwnd==n->param[j][0])&&((!min&&!max)||(n->event[j]>=min&&n->event[j]<=max))) return j;
-    return n->used;
+    /* Keep FIFO order within each class, with PostMessage before
+       hardware input, then synthesized paints and finally timers. */
+    unsigned best=n->used,priority=4;
+    for(unsigned j=0;j<n->used;j++) {
+        if(hwnd&&hwnd!=n->param[j][0]) continue;
+        if((min||max)&&(n->event[j]<min||n->event[j]>max)) continue;
+        /* A queued USER size notification represents a synchronous
+           layout callback. A subsequent posted command needs that layout. */
+        if(n->priority_post[j]||n->event[j]==5) return j;
+        unsigned rank=n->event[j]==275?3:n->event[j]==WM_PAINT?2:1;
+        if(rank<priority) {best=j;priority=rank;}
+    }
+    return best;
 }
+static void media_tick(PC *,unsigned);
 void ne_clock(PC *p,unsigned ms) {
     NE *n=&p->ne;
     n->time=ms;
+    if(p->wave.playing) media_tick(p,ms);
     if(n->beep&&(int32_t)(ms-n->beep)>=0) n->beep=0;
     if(!n->modal&&n->interval&&(int32_t)(ms-n->deadline)>=0) {
-        n->deadline=ms+n->interval;
-        post(p,WINDOW,275,n->timer,0,0);
+        /* Coalesce missed ticks without accumulating scheduling drift. */
+        if(post(p,WINDOW,275,n->timer,(uint16_t)n->timer_proc,n->timer_proc>>16))
+            n->deadline+=((ms-n->deadline)/n->interval+1)*n->interval;
     }
 }

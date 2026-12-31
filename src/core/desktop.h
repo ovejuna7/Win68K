@@ -3,6 +3,18 @@
 #include <stdint.h>
 
 typedef struct { int x,y,w,h; } Box;
+/* Native signed device coordinates. The endpoint is excluded. */
+typedef struct {int x,y,u,v,sx,sy,dx,dy,error;} RasterLine;
+static inline RasterLine line_start(int x,int y,int u,int v) {
+    int sx=x<u?1:-1,sy=y<v?1:-1,dx=(u-x)*sx,dy=(y-v)*sy;
+    return (RasterLine){x,y,u,v,sx,sy,dx,dy,dx+dy};
+}
+static inline void line_step(RasterLine *line) {
+    int twice=2*line->error;
+    if(twice>=line->dy) {line->error+=line->dy;line->x+=line->sx;}
+    if(twice<=line->dx) {line->error+=line->dx;line->y+=line->sy;}
+}
+
 typedef struct {
     uint8_t *pixels;
     int width, height, stride, depth;

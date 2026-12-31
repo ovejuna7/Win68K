@@ -4,8 +4,17 @@
 
 static inline unsigned fetch(PC *p) {
     if(p->ne.active) {
-        unsigned a=ne_address(p,p->s[CS],p->ip++,1,0);
-        return p->ram[a];
+        unsigned off=p->ip++,sel=p->s[CS];
+        unsigned a=ne_map(p,sel,off,1,0);
+        if(a) return p->ram[a];
+        /* A linker can omit a trailing zero operand from the file.
+           ne_step still requires every instruction to start in file
+           bytes. Only the declared zero-fill tail supplies operands. */
+        for(unsigned i=0;i<p->ne.nseg;i++) {
+            NESegment *s=p->ne.seg+i;
+            if(s->sel==sel&&s->code&&off>=s->file&&off<s->size) return 0;
+        }
+        fault(p,BAD_MEM,(sel<<16)|off);return 0;
     }
     unsigned a=linear(p->s[CS],p->ip++);
     return a<p->capacity?p->ram[a]:rd(p,a);
@@ -37,10 +46,13 @@ static unsigned pop(PC *p) {
     p->r[SP]+=2;
     return x;
 }
-static void interrupt(PC *p,unsigned n) {
-    if(p->ne.active) {
-        if(n==33&&(hi(p->r[AX])==0x30||hi(p->r[AX])==0x4c)) pc_int(p,n);
-        else if(n==33&&p->r[AX]==0x4300) {
+/* Only register-only DOS services and explicit selector-aware transfers
+   are safe here. Never pass a protected pointer to real-mode linear(). */
+void pc_win_dos(PC *p) {
+    switch(hi(p->r[AX])) {
+    case 0x30:case 0x4c:case 0x2a:case 0x2c:pc_int(p,33);return;
+    case 0x43:
+        if(p->r[AX]==0x4300) {
             char path[128];unsigned i=0;
             for(;i<sizeof path;i++) {
                 unsigned b=ne_address(p,p->s[DS],p->r[DX]+i,1,0);
@@ -51,7 +63,19 @@ static void interrupt(PC *p,unsigned n) {
             unsigned err=i==sizeof path?3:pc_open(p,&file,path);
             if(err) {p->flags|=CF;p->r[AX]=err;}
             else {close_file(&file);p->flags&=~CF;p->r[CX]=32;}
-        } else fault(p,BAD_INT,n);
+            return;
+        }
+    }
+    p->flags|=CF;p->r[AX]=1;
+}
+static void interrupt(PC *p,unsigned n) {
+    if(p->ne.active) {
+        if(n==33) pc_win_dos(p);
+        else if(n==0x2f&&p->r[AX]==0x1500) {
+            p->r[BX]=p->r[CX]=0; /* no MSCDEX drives */
+        }
+        else if(n==0x11) pc_int(p,n); /* read-only virtual equipment word */
+        else fault(p,BAD_INT,n);
         return;
     }
     unsigned ip=word(p,n*4),cs=word(p,n*4+2);
@@ -64,7 +88,7 @@ static void interrupt(PC *p,unsigned n) {
 
 /* Register operands occupy a distinct range above the physical bus. */
 enum { REG=0x100000 };
-static unsigned decode(PC *p,unsigned op,unsigned m,int seg,unsigned *offset) {
+static unsigned decode(PC *p,unsigned op,unsigned m,int seg,unsigned *offset,unsigned span,int write) {
     unsigned n=m&7,a=0;
     if(m>=192) return REG+n;
     uint16_t *r=p->r;
@@ -83,6 +107,7 @@ static unsigned decode(PC *p,unsigned op,unsigned m,int seg,unsigned *offset) {
     else if(m>=64) a+=(int8_t)fetch(p);
     *offset=(uint16_t)a;
     if(op==0x8d) return 0; /* LEA only computes the offset. */
+    if(span) return address(p,seg<0?d:seg,a,span,write);
     unsigned width=1+(op&1);
     if(op==0x8c||op==0x8e) width=2;
     if(op==0xc4||op==0xc5||(op==0xff&&((m&56)==24||(m&56)==40))) width=4;
@@ -208,6 +233,100 @@ static void string_op(PC *p,unsigned op,int seg,int rep) {
         p->ip=p->start;
     }
 }
+#include "x87.h"
+static unsigned wide_get(PC *p,unsigned a) {
+    if(a>=REG) return p->r[a-REG]|(unsigned)p->high[a-REG]<<16;
+    return word(p,a)|(unsigned)word(p,a+2)<<16;
+}
+static void wide_put(PC *p,unsigned a,unsigned value) {
+    if(a>=REG) {p->r[a-REG]=value;p->high[a-REG]=value>>16;}
+    else {putw16(p,a,value);putw16(p,a+2,value>>16);}
+}
+/* Only the 16-bit addressing forms with 386 operand size. Unsupported
+   forms fault before stores, with no effect on the DOS decoder. */
+static int wide_data(PC *p,unsigned op,int seg) {
+    unsigned off=0;
+    if(op==0xc1||op==0xd1||op==0xd3) {
+        unsigned m=fetch(p),fn=(m>>3)&7;
+        if(fn!=4&&fn!=5&&fn!=7) return 0;
+        unsigned a=decode(p,op,m,seg,&off,4,1);
+        unsigned count=(op==0xc1?fetch(p):op==0xd1?1:p->r[CX])&31;
+        if(!count||p->stop) return 1;
+        unsigned x=wide_get(p,a),z=fn==4?x<<count:fn==5?x>>count:(unsigned)((int32_t)x>>count);
+        unsigned carry=(x>>(fn==4?32-count:count-1))&1;
+        p->flags=(p->flags&~(CF|OF|ZF|SF|PF))|carry|szp(z,0x80000000u)|
+                 ((x^z)&0x80000000u?OF:0);
+        wide_put(p,a,z);return 1;
+    }
+    if(op==0xf7) {
+        unsigned m=fetch(p),fn=(m>>3)&7;
+        if(fn<4||fn>6) return 0;
+        unsigned a=decode(p,op,m,seg,&off,4,0);
+        if(p->stop) return 1;
+        unsigned x=wide_get(p,REG+AX),y=wide_get(p,a);
+        if(fn==6) {
+            unsigned rem=wide_get(p,REG+DX);
+            if(rem>=y) {fault(p,DIVIDE,0);return 1;}
+            for(int i=0;i<32;i++) {
+                unsigned carry=rem>>31;
+                rem=(rem<<1)|(x>>31);x<<=1;
+                if(carry||rem>=y) {rem-=y;x++;}
+            }
+            wide_put(p,REG+AX,x);wide_put(p,REG+DX,rem);
+            return 1;
+        }
+        uint64_t product=fn==4?(uint64_t)x*y:(uint64_t)((int64_t)(int32_t)x*(int32_t)y);
+        wide_put(p,REG+AX,(unsigned)product);wide_put(p,REG+DX,product>>32);
+        int overflow=fn==4?!!(product>>32):product!=(uint64_t)(int64_t)(int32_t)product;
+        p->flags=(p->flags&~(CF|OF))|(overflow?CF|OF:0);
+        return 1;
+    }
+    if(op==0x0f) {
+        unsigned ext=fetch(p);
+        if((ext&0xf6)!=0xb6) return 0;
+        unsigned m=fetch(p),w=ext&1;
+        unsigned a=decode(p,ext,m,seg,&off,1+w,0);
+        if(!p->stop) {
+            unsigned x=get(p,a,w);
+            if(ext&8) x=w?(int16_t)x:(int8_t)x;
+            wide_put(p,REG+((m>>3)&7),x);
+        }
+        return 1;
+    }
+    if(op==0xa1||op==0xa3) {
+        unsigned a=address(p,seg<0?DS:seg,imm(p),4,op==0xa3);
+        if(!p->stop) wide_put(p,op==0xa1?REG:a,wide_get(p,op==0xa1?a:REG));
+        return 1;
+    }
+    if(op!=0x89&&op!=0x8b&&op!=0x31&&op!=0x33&&op!=0x39&&op!=0x3b&&
+       op!=0x85&&op!=0x0b&&op!=0x09&&op!=0x83&&op!=0x81&&
+       op!=1&&op!=3&&op!=0x29&&op!=0x2b&&op!=0x21&&op!=0x23) return 0;
+    unsigned m=fetch(p),n=(m>>3)&7,immop=op==0x83||op==0x81;
+    unsigned fn=immop?n:op==0x85?4:op>>3;
+    if(immop&&(fn==2||fn==3)) return 0;
+    int reverse=!immop&&(op&2),test=op==0x85||fn==7;
+    unsigned a=decode(p,op,m,seg,&off,4,!reverse&&!test),b=REG+n;
+    if(p->stop) return 1;
+    if(reverse) {unsigned tmp=a;a=b;b=tmp;}
+    unsigned x=wide_get(p,a),y;
+    if(op==0x83) y=(int8_t)fetch(p);
+    else if(immop) {y=imm(p);y|=imm(p)<<16;}
+    else y=wide_get(p,b);
+    if(p->stop) return 1;
+    if(op==0x89||op==0x8b) {wide_put(p,a,y);return 1;}
+    unsigned z,flags=0;
+    if(fn==1) z=x|y;
+    else if(fn==4) z=x&y;
+    else if(fn==6) z=x^y;
+    else {
+        z=fn?x-y:x+y;
+        flags=((fn?x<y:z<x)?CF:0)|((z^x^y)&AF);
+        if((fn?(x^y):~(x^y))&(x^z)&0x80000000u) flags|=OF;
+    }
+    p->flags=(p->flags&~(CF|AF|OF|ZF|SF|PF))|flags|szp(z,0x80000000u);
+    if(!test) wide_put(p,a,z);
+    return 1;
+}
 static void step(PC *p) {
     uint16_t *r=p->r,*s=p->s;
     unsigned op,rep=0,a=0,b=0,n=0,x,y,offset=0;
@@ -218,6 +337,10 @@ static void step(PC *p) {
         if((op&0xe7)==0x26) seg=(op>>3)&3;
         else if(op==0xf2||op==0xf3) rep=op;
         else if(op!=0xf0) break;
+    }
+    if(p->ne.active&&op>=0xd8&&op<=0xdf) {
+        if(!fp_instruction(p,op,seg)) fault(p,BAD_OP,(op<<8)|rd(p,ne_map(p,p->s[CS],p->ip-1,1,0)));
+        return;
     }
     int ds=seg>=0?seg:DS,w=op&1;
     if(op>=0xb0&&op<=0xbf) { assign(p,op&7,op&8,value(p,op&8)); return; }
@@ -233,12 +356,12 @@ static void step(PC *p) {
     if((op<64&&(op&7)<4)||(op>=128&&op<=143)||(op>=0xc4&&op<=0xc7)||
        (op>=0xd0&&op<=0xd3)||op==0xf6||op==0xf7||op>=0xfe) {
         unsigned m=fetch(p);
-        n=(m>>3)&7; a=decode(p,op,m,seg,&offset); b=REG+n;
+        n=(m>>3)&7; a=decode(p,op,m,seg,&offset,0,0); b=REG+n;
     }
     if(p->ne.active&&(op==0x69||op==0x6b||op==0xc0||op==0xc1)) {
         unsigned m=fetch(p);
         n=(m>>3)&7;
-        a=decode(p,op,m,seg,&offset);
+        a=decode(p,op,m,seg,&offset,0,0);
         x=get(p,a,w);
         if(op==0xc0||op==0xc1) put(p,a,w,shift(p,n,w,x,fetch(p)&31));
         else {
@@ -291,9 +414,77 @@ static void step(PC *p) {
     case 0x68:case 0x6a:
         if(!p->ne.active) goto bad;
         push(p,op==0x68?imm(p):(uint16_t)(int8_t)fetch(p));break;
+    case 0x66:{
+        /* 386 PUSH dword from 16-bit address space. Check both words
+           before changing SP, including when source aliases the stack. */
+        if(!p->ne.active) goto bad;
+        unsigned sub=fetch(p);
+        if((sub&0xe7)==0x26) {seg=(sub>>3)&3;ds=seg;sub=fetch(p);}
+        if(sub>=0x50&&sub<=0x5f) {
+            unsigned index=REG+(sub&7);
+            if(sub<0x58) {
+                if(r[SP]<p->ne.stack+4) {fault(p,BAD_MEM,r[SP]);return;}
+                x=wide_get(p,index);push(p,x>>16);push(p,x);
+            } else {
+                if(r[SP]+4u>p->ne.top) {fault(p,BAD_MEM,r[SP]);return;}
+                x=pop(p);y=pop(p);if(!p->stop) wide_put(p,index,x|(y<<16));
+            }
+            return;
+        }
+        if(sub==0x6a||sub==0x68) {
+            if(sub==0x6a) {x=(int8_t)fetch(p);y=x>>16;}
+            else {x=imm(p);y=imm(p);}
+            if(p->stop) return;
+            if(r[SP]<p->ne.stack+4) {fault(p,BAD_MEM,r[SP]);return;}
+            push(p,y);push(p,x);return;
+        }
+        if(sub>=0xb8&&sub<=0xbf) {
+            x=imm(p);y=imm(p);
+            if(!p->stop) {r[sub&7]=x;p->high[sub&7]=y;}
+            return;
+        }
+        if(sub==0xa5||sub==0xab) {
+            if(rep&&!r[CX]) return;
+            if(sub==0xa5) {
+                a=address(p,ds,r[SI],4,0);if(p->stop) return;
+                x=word(p,a);y=word(p,a+2);
+            } else {x=r[AX];y=p->high[AX];}
+            b=address(p,ES,r[DI],4,1);if(p->stop) return;
+            putw16(p,b,x);putw16(p,b+2,y);
+            int delta=(p->flags&DF)?-4:4;
+            if(sub==0xa5) r[SI]+=delta;
+            r[DI]+=delta;
+            if(rep&&--r[CX]) p->ip=p->start;
+            return;
+        }
+        if(sub==0xc7) {
+            unsigned m=fetch(p);
+            if(m>=192||(m&56)) goto bad;
+            a=decode(p,sub,m,seg,&offset,4,1);
+            x=imm(p);y=imm(p);
+            if(!p->stop) {putw16(p,a,x);putw16(p,a+2,y);}
+            return;
+        }
+        if(wide_data(p,sub,seg)) return;
+        if(sub!=0xff) goto bad;
+        unsigned m=fetch(p);
+        if(m>=192||(m&56)!=48) goto bad;
+        a=decode(p,0xff,m,seg,&offset,4,0);
+        if(p->stop) return;
+        if(r[SP]<p->ne.stack+4) {fault(p,BAD_MEM,r[SP]);return;}
+        x=word(p,a);y=word(p,a+2);
+        push(p,y);push(p,x);return;
+    }
     case 0x0f:
+        if(!p->ne.active) goto bad;
+        n=fetch(p);
+        if(n>=0x80&&n<=0x8f) {
+            int delta=(int16_t)imm(p);
+            if(condition(p->flags,n)) p->ip+=delta;
+            return;
+        }
         /* 286 startup probes the low machine status word with SMSW AX. */
-        if(!p->ne.active||fetch(p)!=1||fetch(p)!=0xe0) goto bad;
+        if(n!=1||fetch(p)!=0xe0) goto bad;
         r[AX]=1;break;
     case 0x80:case 0x81:case 0x82:case 0x83:
         y=op==0x83?(uint16_t)(int8_t)fetch(p):value(p,w);

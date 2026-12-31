@@ -1,4 +1,5 @@
 #include "desktop.h"
+#include "../platform/m68k/mono_glyph.h"
 
 static int smaller(int a,int b) { return a<b?a:b; }
 static int larger(int a,int b) { return a>b?a:b; }
@@ -99,6 +100,20 @@ void label(Surface *s, Box clip, int x,int y,const char *str,int color,int scale
             while(symbols[i]&&symbols[i]!=c) i++;
             glyph=marks[symbols[i]?i:13];
         }
+#if WIN68K_GLYPH_MODE
+        if(scale==1&&s->depth==1&&x>=clip.x&&y>=clip.y&&x+5<=clip.x+clip.w&&y+7<=clip.y+clip.h&&
+           x>=0&&y>=0&&y+7<=s->height&&(x>>3)+1<s->stride) {
+            mono_glyph(s->pixels+y*s->stride+(x>>3),s->stride,11-(x&7),glyph,
+                       color==NAVY||color==INK||color==SHADOW);
+#ifdef WIN68K_GLYPH_BENCH
+            glyph_hits++;
+#endif
+            continue;
+        }
+#endif
+#ifdef WIN68K_GLYPH_BENCH
+        glyph_fallback++;
+#endif
         for(int j=0;j<7;j++)
             for(int k=0;k<scale;k++)
                 glyph_row(s,clip,x,y+j*scale+k,scale,color,glyph[j]);

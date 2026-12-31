@@ -1,7 +1,7 @@
 -- One cold boot per phase. Only emulated input is used to operate the guest.
 local m=manager.machine
 local mem=m.devices[":maincpu"].spaces["program"]
-local screen=m.screens[":screen"]
+local screen=m.screens[":screen"] or m.screens[":dafb:screen"]
 local function get(i) return mem:read_u32(0xf0000+4*i) end
 local function expect(i,v)
     assert(get(i)==v,string.format("slot %d expected %d got %d",i,v,get(i)))
@@ -119,6 +119,14 @@ local function travel(x,y)
         mx:set_value(ax)
         my:set_value(ay)
         emu.wait(0.08)
+        -- Some guest repaints exceed a complete ADB polling interval.
+        -- Avoid sending the same delta again while the first is pending.
+        if get(9)==8 and get(12)==100 then
+            for k=1,16 do
+                if get(6)~=pos then break end
+                emu.wait(0.05)
+            end
+        end
     end
     error(string.format("cannot reach %d,%d at %d%%, got %d,%d",x,y,get(12),get(6)&65535,get(6)>>16))
 end

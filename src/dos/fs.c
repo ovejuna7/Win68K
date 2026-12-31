@@ -123,6 +123,16 @@ static unsigned link_at(Volume *v,unsigned k,int set,unsigned value) {
     if(set) little(p,(word&~(4095u<<shift))|((value&4095)<<shift));
     return (word>>shift)&4095;
 }
+/* Check allocation capacity before acknowledging buffered writes. */
+int fat_room(Volume *v,unsigned size) {
+    if(!v->writable||(v->format!=12&&v->format!=16)||!v->unit) return 0;
+    for(unsigned i=2;size&&i<v->clusters+2;i++) {
+        if(link_at(v,i,0,0)) continue;
+        if(size<=512*v->unit) return 1;
+        size-=512*v->unit;
+    }
+    return !size;
+}
 static uint32_t data_at(Volume *v,unsigned k) { return v->base+(k-2)*v->unit; }
 static int mac_list(Volume *v,unsigned parent,Entry *out) {
     uint8_t b[512];

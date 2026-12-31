@@ -67,16 +67,42 @@ static unsigned control_id(NE *n,unsigned id) {
     for(unsigned i=0;i<n->children;i++) if(n->control[i].id==id) return BUTTON+i;
     return 0;
 }
+static unsigned window_data(NE *n,unsigned id,int index,unsigned bytes,int set,unsigned value) {
+    if(id==WINDOW) return win_value(n,index,bytes,set,value);
+    if(!valid_window(n,id)) return 0;
+    WControl *c=n->control+id-BUTTON;
+    if(index==-12) {
+        unsigned old=c->id;
+        if(set) c->id=(uint16_t)value;
+        return old;
+    }
+    if(index==-8) return WINDOW;
+    if(index==-6) return n->data;
+    if(index==-16) {
+        unsigned old=pack(c->style,c->style_hi);
+        if(set) {c->style=value;c->style_hi=value>>16;}
+        return old;
+    }
+    if(c->edit!=4||index<0||(unsigned)index+bytes>sizeof c->extra) return 0;
+    const uint8_t *cls=n->classes[c->cls].raw;
+    if((unsigned)index+bytes>cls[8]+256u*cls[9]) return 0;
+    unsigned old=0;
+    for(unsigned i=0;i<bytes;i++) {
+        old|=(unsigned)c->extra[index+i]<<(8*i);
+        if(set) c->extra[index+i]=value>>(8*i);
+    }
+    return old;
+}
 static unsigned window_call(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;
     unsigned h=word(p,a),v=0;
     int x=0,y=0;
     switch(api) {
     case W_GETWINDOWLONG:case W_GETWINDOWWORD:
-        return word(p,a+2)==WINDOW?win_value(n,(int16_t)h,api==W_GETWINDOWLONG?4:2,0,0):0;
+        return window_data(n,word(p,a+2),(int16_t)h,api==W_GETWINDOWLONG?4:2,0,0);
     case W_SETWINDOWLONG:case W_SETWINDOWWORD:{
         unsigned size=api==W_SETWINDOWLONG?4:2;
-        return word(p,a+size+2)==WINDOW?win_value(n,(int16_t)word(p,a+size),size,1,size==2?h:farval(p,a)):0;
+        return window_data(n,word(p,a+size+2),(int16_t)word(p,a+size),size,1,size==2?h:farval(p,a));
     }
     case W_GETWINDOWRECT:case W_GETCLIENTRECT:case W_CLIENTTOSCREEN:case W_SCREENTOCLIENT:{
         h=word(p,a+4);
@@ -84,10 +110,14 @@ static unsigned window_call(PC *p,unsigned api,unsigned a) {
         Box b=n->window;
         if(h!=WINDOW) {
             Box c=n->control[h-BUTTON].box;
-            b=(Box){b.x+4+c.x,b.y+20+c.y,c.w,c.h};
+            b=(Box){b.x+4+c.x,b.y+20+(n->menu?16:0)+c.y,c.w,c.h};
         }
         if(api==W_GETWINDOWRECT) return write_rect(p,a,(WRect){b.x,b.y,b.x+b.w,b.y+b.h});
         if(h==WINDOW) {b.x+=4;b.y+=20;b.w-=8;b.h-=24;if(n->menu) {b.y+=16;b.h-=16;}}
+        else {
+            Box area=control_client(n->control+h-BUTTON);
+            b.w=area.w;b.h=area.h;
+        }
         if(api==W_GETCLIENTRECT) return write_rect(p,a,(WRect){0,0,b.w,b.h});
         x=b.x;y=b.y;
         if(api==W_SCREENTOCLIENT) {x=-x;y=-y;}
@@ -119,7 +149,7 @@ static unsigned window_call(PC *p,unsigned api,unsigned a) {
     case W_GETPARENT:return h!=WINDOW&&valid_window(n,h)?WINDOW:0;
     case W_ISCHILD:return word(p,a+2)==WINDOW&&h!=WINDOW&&valid_window(n,h);
     case W_ISWINDOW:return valid_window(n,h);
-    case W_ISWINDOWVISIBLE:return valid_window(n,h)&&n->visible;
+    case W_ISWINDOWVISIBLE:return valid_window(n,h)&&n->visible&&(h==WINDOW||!n->control[h-BUTTON].hidden);
     case W_ENABLEWINDOW:{
         unsigned id=word(p,a+2);
         if(!valid_window(n,id)) return 0;
@@ -142,7 +172,7 @@ static unsigned window_call(PC *p,unsigned api,unsigned a) {
     case W_RELEASECAPTURE:n->captured=0;return 1;
     case W_SETFOCUS:v=n->focus;if(!h||valid_window(n,h)) n->focus=h;return v;
     case W_GETFOCUS:return n->focus;
-    case W_GETACTIVEWINDOW:return n->visible?WINDOW:0;
+    case W_GETACTIVEWINDOW:return n->visible&&!n->inactive?WINDOW:0;
     case W_GETDESKTOPHWND:case W_GETDESKTOPWINDOW:return 0x100;
     case W_SETDOUBLECLICKTIME:n->double_click=h?h:500;return 1;
     case W_GETDOUBLECLICKTIME:return n->double_click?n->double_click:500;

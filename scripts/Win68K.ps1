@@ -1,20 +1,24 @@
-param([ValidateSet('setup','doctor','test','preview','color','build-cpu','build-mac','build-win16','run-se30','build-se30','build-private','boot-se30','test-se30','boot-hd','boot-hd720','test-hd','test-m5','test-m6','test-sol-win','test-m61','boot-desktop','test-desktop','test-m7-host','test-m7-se30','test-m7','test-m8','test-m81','test-m88','test-m89','test-win16-host','bench-m79','bench-native','test-native','all')]
-      [string]$Action='doctor',[string]$Artwork)
+param([ValidateSet('setup','doctor','test','preview','color','build-cpu','build-mac','build-win16','run-se30','build-se30','build-private','boot-se30','test-se30','boot-hd','boot-hd720','test-hd','test-m5','test-m6','test-sol-win','test-m61','boot-desktop','test-desktop','test-m7-host','test-m7-se30','test-m7','test-m8','test-m81','test-m88','test-m89','test-m9','test-win16-host','bench-m79','bench-native','test-native','all')]
+      [string]$Action='doctor',[string]$Artwork,[switch]$Isolated)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $tool="$root\local\tools"
-if($Action -eq 'build-private') {
-    if(!$Artwork) { throw 'build-private needs a source BIN, installed Windows directory or supported VMDK' }
-    $Artwork=(Resolve-Path -LiteralPath $Artwork -ErrorAction Stop).Path
-    $stage=New-Item -ItemType Directory -Path "$root\out\private-$([guid]::NewGuid().ToString('N'))"
-    Write-Output "PRIVATE - do not distribute. Output: $stage\out\se30"
+if($Isolated -and $Action -ne 'build-se30') { throw 'Isolated builds require build-se30' }
+if($Artwork -and $Action -ne 'build-private') { throw 'Only build-private accepts an artwork source' }
+if($Action -eq 'build-private' -or $Isolated) {
+    if(!$Isolated -and !$Artwork) { throw 'build-private needs a source BIN, installed Windows directory or supported VMDK' }
+    if($Artwork) { $Artwork=(Resolve-Path -LiteralPath $Artwork -ErrorAction Stop).Path }
+    $prefix=if($Isolated) {'trial'} else {'private'}
+    $stage=New-Item -ItemType Directory -Path "$root\out\$prefix-$([guid]::NewGuid().ToString('N'))"
+    if($Isolated) { Write-Output "Trial build $stage" }
+    else { Write-Output "PRIVATE - do not distribute. Output: $stage\out\se30" }
     foreach($area in @('scripts','src','tests')) {
         Copy-Item -LiteralPath "$root\$area" -Destination $stage.FullName -Recurse
     }
     New-Item -ItemType Directory -Path "$stage\local\tools" -Force | Out-Null
     Copy-Item -LiteralPath "$tool\python" -Destination "$stage\local\tools" -Recurse
     $root=$stage.FullName
-} elseif($Artwork) { throw 'Only build-private accepts an artwork source' }
+}
 Push-Location $root
 $oldPath=$env:Path
 $oldInclude=$env:INCLUDE
@@ -94,16 +98,49 @@ try {
             Invoke-Checked "$gcc-objcopy.exe" @('-O','binary','out/se30/external.elf','out/se30/external.bin')
             Invoke-Checked "$gcc-gcc.exe" @('-m68030','-nostdlib','-Wl,-Ttext=0','src/platform/se30/hdboot.S','-o','out/se30/hdboot.elf')
             Invoke-Checked "$gcc-objcopy.exe" @('-O','binary','out/se30/hdboot.elf','out/se30/hdboot.bin')
-            $options+=@('-O2','-ffixed-a5','-T','src/platform/se30/kernel.ld','src/platform/se30/entry.S','src/platform/se30/main.c','src/core/display.c')
+            $options+=@('-O2','-ffixed-a5','-T','src/platform/se30/kernel.ld','src/platform/se30/entry.S','src/platform/se30/main.c','src/core/display.c','src/platform/quadra700/dafb.c','src/platform/quadra700/mode.S')
             $options+=@('-Isrc/x86','-Isrc/dos','-Isrc/winfile','src/platform/se30/drive.c','src/platform/se30/rom_io.S','src/platform/se30/native.S')
             $options+=@('src/winfile/wfdir.c','src/dos/command.c','-Isrc/apps','src/apps/assets.S')
             $options+=@('-Isrc/progman','src/progman/manager.c','src/progman/paint.c','src/progman/profile.c')
             $options+=@('-Isrc/sol','-Iout/se30','src/platform/se30/sol_load.c')
+            $rowMode=switch ($env:WIN68K_ROW) {
+                'scalar' {0}
+                'asm' {2}
+                'c' {1}
+                default {if ($env:WIN68K_ROW) {throw 'WIN68K_ROW must be scalar, c or asm'}; 2}
+            }
+            $glyphMode=switch ($env:WIN68K_GLYPH) {
+                'scalar' {0}
+                'c' {1}
+                'asm' {2}
+                default {if ($env:WIN68K_GLYPH) {throw 'WIN68K_GLYPH must be scalar, c or asm'}; 2}
+            }
+            $options+="-DWIN68K_GLYPH_MODE=$glyphMode"
+            if ($env:WIN68K_GLYPH_BENCH -eq '1') { $options+='-DWIN68K_GLYPH_BENCH' }
+            $bitsMode=switch ($env:WIN68K_BITS) {
+                'scalar' {0}
+                'c' {1}
+                'asm' {2}
+                default {if ($env:WIN68K_BITS) {throw 'WIN68K_BITS must be scalar, c or asm'}; 2}
+            }
+            $rowFlag="-DWIN68K_ROW_MODE=$rowMode"
+            if ($env:WIN68K_ROW_BENCH -eq '1') {
+                $options+=@('-DWIN68K_ROW_BENCH','-Wl,-Map=out/se30/kernel.map')
+            }
             foreach($source in @('x86/cpu','x86/dos','x86/ne','x86/win16','x86/bios','x86/video','platform/se30/sound','x86/guest','dos/fs','winfile/main','apps/ui','apps/calculator','apps/notepad','apps/tasks')) {
-                $opt=if($source -like 'x86/*' -and $source -notin @('x86/ne','x86/win16')) { '-O3' } else { '-Os' }
+                $opt=if($source -eq 'x86/cpu') { '-O3' } else { '-Os' }
                 $profile=if($env:WIN68K_M7_REFERENCE -eq '1') {'-DM7_REFERENCE'} else {'-DM7_FAST'}
+                if ($env:WIN68K_ROW_BENCH -eq '1' -and $source -eq 'x86/win16') { $profile='-DWIN68K_ROW_BENCH' }
+                if ($env:WIN68K_GLYPH_BENCH -eq '1' -and $source -eq 'x86/win16') {
+                    $profile='-DWIN68K_GLYPH_BENCH'
+                    $rowFlag="-DWIN68K_GLYPH_MODE=$glyphMode"
+                }
+                if ($env:WIN68K_BITS_BENCH -eq '1' -and $source -eq 'x86/win16') {
+                    $profile='-DWIN68K_BITS_BENCH'
+                    $rowFlag='-DWIN68K_ROW_BENCH'
+                }
                 $obj='out/se30/'+$source.Split('/')[-1]+'-desk.o'
-                Invoke-Checked "$gcc-gcc.exe" @('-m68030','-msoft-float','-ffreestanding','-nostdlib','-ffixed-a5',$opt,$profile,
+                Invoke-Checked "$gcc-gcc.exe" @('-m68030','-msoft-float','-ffreestanding','-nostdlib','-ffixed-a5',$opt,$profile,$rowFlag,"-DWIN68K_BITS_MODE=$bitsMode",
                     '-Wall','-Wextra','-Werror','-Isrc/core','-Isrc/x86','-Isrc/dos','-Isrc/winfile','-Isrc/progman','-Isrc/apps',
                     '-Iout/se30','-c',"src/$source.c",'-o',$obj)
                 $options+=$obj
@@ -136,7 +173,7 @@ try {
         Invoke-Checked "$gcc-gcc.exe" @('-m68030','-msoft-float','-ffreestanding','-nostdlib','-ffixed-a5','-O3','-DM7_FAST',
             '-Wall','-Wextra','-Werror','-Isrc/core','-Isrc/x86','-Isrc/dos','-T','src/platform/virt/virt.ld',
             'src/platform/virt/entry.S','src/platform/se30/native.S','src/platform/m68k/memory.c','src/dos/fs.c',
-            'src/x86/cpu.c','src/x86/dos.c','src/x86/ne.c','src/x86/win16.c','src/x86/bios.c','tests/native.c','-lgcc','-o','out/cpu/native.elf')
+            'src/x86/cpu.c','src/x86/dos.c','src/x86/ne.c','src/x86/win16.c','src/x86/bios.c','src/core/gdi.c','tests/native.c','-lgcc','-o','out/cpu/native.elf')
         Invoke-Checked $py @('-I','scripts/check_cpu.py',$qemu,'--native')
     }
     function Build-Win16 {
@@ -188,7 +225,7 @@ try {
                 $seconds='1400'
                 Copy-Item -LiteralPath tests/sol_win.lua -Destination $session.FullName
             }
-            $options+=@('-video','none','-sound','none','-nothrottle','-seconds_to_run',$seconds,
+            $options+=@('-video','none','-sound','none','-numprocessors','2','-nothrottle','-seconds_to_run',$seconds,
                 '-autoboot_delay','1','-autoboot_script',"$root\tests\m4.lua",'-snapview','native')
         } else {
             # Identical builds reuse the same writable disk. Never patch another build's media.
@@ -243,7 +280,7 @@ try {
         $options=@('macse30','-noreadconfig','-skip_gameinfo','-ramsize','4M','-rompath',"$root\local\roms",'-mouse')
         $testing=$phase -ne 'boot'
         if($testing) {
-            $options+=@('-video','none','-sound','none','-nothrottle','-seconds_to_run','320',
+            $options+=@('-video','none','-sound','none','-numprocessors','2','-nothrottle','-seconds_to_run','320',
                 '-autoboot_delay','1','-autoboot_script',"$root\tests\m4.lua",'-snapview','native')
         } else { $options+='-window' }
         Write-Output "Desktop $phase session $session"
@@ -303,7 +340,7 @@ try {
                 foreach($file in @($boot,'M7.dsk')) { (Get-Item $file).IsReadOnly=$true }
                 Set-Content phase.txt -Encoding ASCII -Value 'm81full'
                 Invoke-Checked $mame @('macse30','-noreadconfig','-skip_gameinfo','-ramsize',$ram,'-rompath',"$root\local\roms",'-mouse',
-                    '-video','none','-sound','none','-wavwrite','se30.wav','-nothrottle','-seconds_to_run','420','-autoboot_delay','1',
+                    '-video','none','-sound','none','-numprocessors','2','-wavwrite','se30.wav','-nothrottle','-seconds_to_run','420','-autoboot_delay','1',
                     '-autoboot_script',"$root\tests\m4.lua",'-snapview','native',"-flop$port",$boot)
                 if(!(Test-Path 'm7.ok')) { throw "M7 assertions failed in $dir" }
                 Invoke-Checked $py @('-I',"$root/scripts/check_m7.py")
@@ -327,7 +364,7 @@ try {
             (Get-Item "$session\Win68K-SE30.dsk").IsReadOnly=$true
             $media=@('-mouse','-flop1','Win68K-SE30.dsk')
             if ($mode -eq 'test') {
-                $display=@('-video','none','-sound','none','-nothrottle','-seconds_to_run','75',
+                $display=@('-video','none','-sound','none','-numprocessors','2','-nothrottle','-seconds_to_run','75',
                     '-autoboot_delay','1','-autoboot_script',"$root\tests\se30.lua",'-snapview','native')
             }
         } elseif (Test-Path -LiteralPath $source -PathType Leaf) {
@@ -402,13 +439,13 @@ try {
             Invoke-Checked $py @('-I','scripts/m79_bench.py','--compare','4','5','8','128')
         }
         'test-win16-host' { Require-GuestPrograms; Test-Desktop; Test-Win16Services }
-        { $_ -in @('test-m7','test-m8','test-m81','test-m88','test-m89') } {
+        { $_ -in @('test-m7','test-m8','test-m81','test-m88','test-m89','test-m9') } {
             Require-GuestPrograms
             Test-Desktop
             Test-Native
             Invoke-Checked $py @('-I','-B','scripts/check_win16_exports.py')
             Test-Guest
-            if($Action -in @('test-m88','test-m89')) {
+            if($Action -in @('test-m88','test-m89','test-m9')) {
                 Test-Win16Services
                 Invoke-Checked $py @('-I','-B','scripts/test_win16.py','--all')
                 Invoke-Checked $py @('-I','-B','scripts/win16_ledger.py','out/m82/services.log','--gates','out/m82/gates.txt')
@@ -417,10 +454,24 @@ try {
             Start-DesktopDisk 'internal'
             Start-DesktopDisk 'external'
             Start-HardDisk 'test-hd'
-            if($Action -eq 'test-m89') {
+            if($Action -in @('test-m89','test-m9')) {
                 Invoke-Checked $py @('-I','-B','tests/ledger.py')
                 Invoke-Checked $py @('-I','-B','tests/independence.py')
                 Start-HardDisk 'test-sol-win'
+            }
+            if($Action -eq 'test-m9') {
+                # All shared SE/30 tests have run, including the M6.1 sessions.
+                $roms=$env:WIN68K_QUADRA_ROMS
+                if(!$roms -and ((Test-Path 'local/roms/macqd700') -or (Test-Path 'local/roms/macqd700.zip'))) {
+                    $roms='local/roms'
+                }
+                if($roms) {
+                    Invoke-Checked $py @('-I','-B','scripts/test_retail.py','--shared','--quadra-roms',$roms)
+                } else { Write-Output 'SKIP Quadra 700. No local ROM set.' }
+                Invoke-Checked $py @('-I','-B','scripts/test_retail.py')
+                if($roms -and (Test-Path 'local/retail31/manifest.csv')) {
+                    Invoke-Checked $py @('-I','-B','scripts/test_retail.py','--quadra-roms',$roms)
+                }
             }
         }
         'test' { Test-Desktop }
