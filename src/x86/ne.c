@@ -43,6 +43,40 @@ static int module_is(const uint8_t *dll,const char *s) {
         ((upper(ext[1])=='E'&&upper(ext[2])=='X'&&upper(ext[3])=='E')||
          (upper(ext[1])=='D'&&upper(ext[2])=='L'&&upper(ext[3])=='L'));
 }
+/* Most imported functions use ordinals. Avoid folding and comparing a
+   module name until the much cheaper integer key has actually matched. */
+#ifndef WIN68K_LOOKUP_MODE
+/* P006. C stays the portable fallback. */
+#define WIN68K_LOOKUP_MODE 2
+#endif
+static unsigned import_index(const uint8_t *dll,const uint8_t *name,uint16_t target) {
+    const NEImport *a=ne_imports,*end=ne_imports+NE_APIS;
+    if(!dll) return NE_APIS;
+#if WIN68K_LOOKUP_MODE == 0
+    for(;a!=end;a++)
+        if(module_is(dll,import_dll(a))&&(name?name_is(name,import_name(a)):target==a->ordinal)) break;
+#else
+    if(name) {
+        for(;a!=end;a++)
+            if(name_is(name,import_name(a))&&module_is(dll,import_dll(a))) break;
+    } else while(a!=end) {
+#if defined(__m68k__) && WIN68K_LOOKUP_MODE == 2
+        _Static_assert(sizeof *a==6 && offsetof(NEImport,ordinal)==2 && NE_APIS<65536,"ordinal scan layout");
+        unsigned left=(unsigned)(end-a)-1;
+        __asm__ volatile("1: cmp.w 2(%0),%2\n\tbeq.s 2f\n\tlea 6(%0),%0\n\tdbra %1,1b\n2:"
+                         : "+a"(a),"+d"(left) : "d"(target) : "cc","memory");
+#else
+        while(a!=end&&a->ordinal!=target) a++;
+#endif
+        if(a==end||module_is(dll,import_dll(a))) break;
+        a++;
+    }
+#endif
+    return a-ne_imports;
+}
+#ifdef WIN68K_LOOKUP_BENCH
+#include "../../tests/lookup_bench.h"
+#endif
 /* Resolve only a sibling 8.3 library. A static import pins one reference
    until task teardown, irrespective of the number of relocation sites. */
 static int dependency(PC *p,const uint8_t *mod,const uint8_t *name,unsigned ord,unsigned *seg,unsigned *ip) {
@@ -61,7 +95,7 @@ static int dependency(PC *p,const uint8_t *mod,const uint8_t *name,unsigned ord,
     leaf->pinned=1;
     for(unsigned i=0;i<leaf->used;i++)
         if(name?name_is(name,leaf->entry[i].name):ord==leaf->entry[i].ordinal) {
-            *seg=leaf->sel;*ip=leaf->entry[i].ip;return 1;
+            *seg=leaf->entry[i].cs;*ip=leaf->entry[i].ip;return 1;
         }
     return 0;
 }
@@ -113,7 +147,7 @@ static int relocate(PC *p,File *input,unsigned off,const uint8_t *h,unsigned fir
             kind&=~4u;
             /* OS floating-point fixups describe WAIT sequences, not
                address chains. Keep the original stream for the interpreter. */
-            if(first&&kind!=1) return error(p,"NE DLL TYPE",pos,kind);
+            if(first&&kind!=1&&(kind||index==255||add)) return error(p,"NE DLL TYPE",pos,kind);
             if(kind==3) {
                 const uint8_t prefixes[]={0,0x3e,0x36,0x2e,0x26};
                 unsigned len=index==6?2:index==5?3:4;
@@ -135,18 +169,16 @@ static int relocate(PC *p,File *input,unsigned off,const uint8_t *h,unsigned fir
             if(!kind) {
                 if(index==255&&!entries(p,h,target,&index,&target))
                     return error(p,"NE ORDINAL",pos,target);
-                if(index>segments||target>=(n->seg[index-1].code?n->seg[index-1].file:n->seg[index-1].size)) return error(p,"NE TARGET",pos,index);
-                seg=n->seg[index-1].sel;offset=target;
+                if(index>segments) return error(p,"NE TARGET",pos,index);
+                NESegment *to=n->seg+first+index-1;
+                if(target>=(to->code?to->file:to->size)) return error(p,"NE TARGET",pos,index);
+                seg=to->sel;offset=target;
             } else {
                 if(index>modules) return error(p,"NE IMPORT",pos,index);
                 const uint8_t *dll=lookup(h+imp,end-imp,le(h+mod+2*(index-1)));
                 const uint8_t *name=kind==2?lookup(h+imp,end-imp,target):0;
                 if(kind==2&&!name) return error(p,"NE NAME",pos,target);
-                unsigned api;
-                for(api=0;api<NE_APIS;api++) {
-                    const NEImport *a=ne_imports+api;
-                    if(module_is(dll,a->dll)&&(name?name_is(name,a->name):target==a->ordinal)) break;
-                }
+                unsigned api=import_index(dll,name,target);
                 if(add) {
                     /* The legacy LibEntry startup call references the
                        initialization entry five bytes before InitTask.
@@ -216,9 +248,9 @@ static int load_ne(PC *p,File *f,unsigned off) {
        le(h+36)<table+8*n->nseg||le(h+38)>le(h+40)||
        !fits(dword(h+44),le(h+32),size)) return error(p,"NE HEADER",off,h[54]);
     if(!shift) shift=9;
-    /* The task arena owns descriptors. Reserve two more segments for
+    /* The task arena owns descriptors. Reserve three more segments for
        the checked leaf DLL. The selector map never exposes this pool. */
-    unsigned bytes=(n->nseg+2)*sizeof *n->seg;
+    unsigned bytes=(n->nseg+3)*sizeof *n->seg;
     if(!fits(n->arena,bytes,p->capacity)) return 8;
     n->seg=(NESegment *)(void *)(p->ram+n->arena);
     n->arena=(n->arena+bytes+15)&~15u;
@@ -300,6 +332,20 @@ static int load_ne(PC *p,File *f,unsigned off) {
             }
         }
     }
+    n->control=n->standard;
+    for(unsigned j=0;j<n->nres;j++) {
+        const struct NEResource *r=n->res+j;
+        if(r->type!=0x8005||!r->base||r->size<16) continue;
+        unsigned count=p->ram[r->base+4]+!!(p->ram[r->base+3]&0x40);
+        if(count>NE_CHILDREN&&count<=NE_LARGE_CHILDREN) {
+            unsigned bytes=NE_LARGE_CHILDREN*sizeof(WControl);
+            unsigned base=(n->arena+15)&~15u;
+            if(!fits(base,bytes,p->capacity)||!fits((base+bytes+15)&~15u,d->size,p->capacity)) break;
+            n->control=(WControl *)(void *)(p->ram+base);
+            memset(n->control,0,bytes);n->arena=(base+bytes+15)&~15u;
+            break;
+        }
+    }
     /* Keep DGROUP last for in-place growth of the initial local heap. */
     d->base=(n->arena+15)&~15u;
     if(!fits(d->base,d->size,p->capacity)) return 8;
@@ -312,6 +358,7 @@ static int load_ne(PC *p,File *f,unsigned off) {
     p->s[SS]=p->s[DS]=d->sel;p->s[CS]=c->sel;
     p->ip=ip;p->r[SP]=n->top;
     for(unsigned i=0;i<sizeof f->item.name&&f->item.name[i];i++) n->path[i]=f->item.name[i];
+    p->image_volume=f->vol;p->image_id=f->item.id;p->image_size=f->item.size;
     n->version=le(h+62);n->item=p->menu;n->dialogs=p->dialogs;n->pixels=p->raster;
     n->workspace=p->ram;n->workspace_size=p->capacity;
     memset(n->pixels,0,sizeof p->raster);
@@ -322,7 +369,7 @@ static int load_ne(PC *p,File *f,unsigned off) {
         putw16(p,d->base+sp,NE_RETURN);putw16(p,d->base+sp+2,NE_GATE);
         n->frame[0]=(NEFrame){c->sel,ip,n->top,n->top,d->sel,0,0,0,4};
         n->depth=n->dll.initializing=1;
-        p->s[CS]=n->dll.sel;p->ip=n->dll.start;p->s[DS]=n->dll.data;
+        p->s[CS]=n->dll.initial_cs;p->ip=n->dll.start;p->s[DS]=n->dll.data;
         p->r[SP]=sp;p->r[CX]=n->dll.heap;p->r[DI]=n->dll.data;
     }
     return 0;
@@ -393,7 +440,7 @@ int ne_writable(PC *p,unsigned addr,unsigned len) {
     return 0;
 }
 
-/* No-data leaf libraries. Keep the module unpublished until every
+/* Leaf libraries have one or two code segments. Keep the module unpublished until every
    bundle, exported name and executable range has been checked. */
 static int leaf_image(PC *p,File *f,NELeaf *out) {
     NE *n=&p->ne;
@@ -402,28 +449,43 @@ static int leaf_image(PC *p,File *f,NELeaf *out) {
     unsigned off=dword(h+60);
     if(off<64||!read_at(f,off,h,64)||le(h)!=0x454e||!(le(h+12)&0x8000)||h[54]!=2||
        le(h+26)||le(h+50)>15) return 0;
-    int pair=le(h+28)==2;
+    unsigned total=le(h+28),init=le(h+22);
+    int pair=total==2||total==3;
     if(pair) {
-        if(n->active||le(h+22)!=1||le(h+14)!=2||(le(h+12)&3)!=1) return 0;
-    } else if(le(h+28)!=1||le(h+30)||le(h+22)) return 0;
+        if(n->active||!init||init>=total||le(h+14)!=total||(le(h+12)&3)!=1) return 0;
+    } else if(total!=1||le(h+30)||init) return 0;
     unsigned pos=le(h+4),end=pos+le(h+6),table=le(h+34);
-    if(end>sizeof h||!fits(table,pair?16:8,pos)||table<64||!read_at(f,off,h,end)) return 0;
-    unsigned shift=le(h+50),start=le(h+table)<<(shift?shift:9);
-    unsigned len=extent(le(h+table+2));
-    if(start<off+end||(le(h+table+4)&(pair?0x2009:0x2109))||len>extent(le(h+table+6))||
-       !fits(n->arena,len,p->capacity)||n->nseg>NE_SEGMENTS) return 0;
-    for(unsigned i=0;i<NE_BLOCKS;i++) if(n->global[i].handle&&n->global[i].base<n->arena+len) return 0;
+    if(end>sizeof h||!fits(table,8*total,pos)||table<64||!read_at(f,off,h,end)) return 0;
+    unsigned shift=le(h+50)?le(h+50):9,first=n->nseg,codes=total-pair;
+    if(first>NE_SEGMENTS||n->next_sel>0xfff0-8*total) return 0;
+    unsigned previous=off+end;
+    out->base=n->arena;out->sel=n->next_sel;
+    for(unsigned i=0;i<codes;i++) {
+        const uint8_t *row=h+table+8*i;
+        unsigned start=(unsigned)le(row)<<shift,len=extent(le(row+2));
+        if(start<previous||(le(row+4)&(pair?0x2009:0x2109))||len>extent(le(row+6))||
+           !fits(n->arena,len,p->capacity)) return 0;
+        for(unsigned j=0;j<NE_BLOCKS;j++)
+            if(n->global[j].handle&&n->global[j].base<n->arena+len) return 0;
+        if(!read_at(f,start,p->ram+n->arena,len)) return 0;
+        n->seg[n->nseg++]=(NESegment){n->next_sel,len,len,1,n->arena,1,1};
+        n->next_sel+=8;n->arena=(n->arena+len+1)&~1u;
+        previous=start+len;
+    }
     unsigned ordinal=0,shared=0;
     while(pos<end&&h[pos]) {
         if(end-pos<2) return 0;
         unsigned count=h[pos++],index=h[pos++];
         if(!index) {ordinal+=count;continue;}
         unsigned width=index==255?6:3;
-        if((index!=1&&index!=255)||!fits(pos,count*width,end)||out->used+count>16) return 0;
+        if((index>codes&&index!=255)||!fits(pos,count*width,end)||out->used+count>18) return 0;
         for(;count;count--,pos+=width) {
-            if(index==255&&(h[pos+3]!=1||le(h+pos+1)!=0x3fcd)) return 0;
+            unsigned code=index==255?h[pos+3]:index;
+            if(!code||code>codes||(index==255&&le(h+pos+1)!=0x3fcd)) return 0;
+            NESegment *segment=n->seg+first+code-1;
             unsigned entry=le(h+pos+width-2);
-            if(entry>=len||ordinal>=65535) return 0;
+            if(entry>=segment->file||ordinal>=65535) return 0;
+            out->entry[out->used].cs=segment->sel;
             if(h[pos]&2) shared|=1u<<out->used;
             out->entry[out->used].ip=entry;out->entry[out->used++].ordinal=++ordinal;
         }
@@ -438,7 +500,7 @@ static int leaf_image(PC *p,File *f,NELeaf *out) {
             for(unsigned k=0;k<size;k++) out->entry[j].name[k]=h[pos+k];
         pos+=size+2;
     }
-    if(pos>=end||!read_at(f,start,p->ram+n->arena,len)||n->next_sel>=0xfff0) return 0;
+    if(pos>=end) return 0;
     if(pair) {
         uint8_t names[1024];
         unsigned bytes=le(h+32),j=0;
@@ -453,32 +515,29 @@ static int leaf_image(PC *p,File *f,NELeaf *out) {
             }
             j+=size+2;
         }
-        if(j>=bytes||le(h+20)>=len) return 0;
-    }
-    out->base=n->arena;out->sel=n->next_sel;n->next_sel+=8;
-    n->seg[n->nseg++]=(NESegment){out->sel,len,len,1,n->arena,1,1};
-    n->arena=(n->arena+len+1)&~1u;
-    if(pair) {
-        const uint8_t *row=h+table+8;
+        if(j>=bytes||le(h+20)>=n->seg[first+init-1].file) return 0;
+        out->initial_cs=n->seg[first+init-1].sel;
+        const uint8_t *row=h+table+8*codes;
         unsigned start2=(unsigned)le(row)<<(shift?shift:9),data_len=extent(le(row+2));
         unsigned space=extent(le(row+6)),heap=le(h+16);
-        if((le(row+4)&0x2189)!=1||start2<start+len||data_len>space||space+heap>65536||
+        if((le(row+4)&0x2189)!=1||start2<previous||data_len>space||space+heap>65536||
            !fits(n->arena,space+heap,p->capacity)) return 0;
         memset(p->ram+n->arena,0,space+heap);
         if(!read_at(f,start2,p->ram+n->arena,data_len)) return 0;
         out->data=n->next_sel;n->next_sel+=8;out->heap=heap;out->start=le(h+20);
         n->seg[n->nseg++]=(NESegment){out->data,space+heap,data_len,0,n->arena,0,1};
         n->arena=(n->arena+space+heap+1)&~1u;
-        unsigned bytes=NE_BLOCKS*sizeof(NEBlock);
+        bytes=NE_BLOCKS*sizeof(NEBlock);
         n->arena=(n->arena+3)&~3u;
         if(!fits(n->arena,bytes,p->capacity)||space>65535) return 0;
         out->local=(NEBlock *)(void *)(p->ram+n->arena);
         memset(out->local,0,bytes);out->local_base=space;n->arena+=bytes;
-        if(relocate(p,f,off,h,n->nseg-2)) return 0;
+        if(relocate(p,f,off,h,first)) return 0;
         /* Single-data exports load their own DGROUP selector. */
         for(unsigned i=0;i<out->used;i++) if(shared&(1u<<i)) {
-            unsigned a=out->base+out->entry[i].ip;
-            if(!fits(out->entry[i].ip,3,len)||p->ram[a+2]!=0x90) continue;
+            NESegment *segment=n->seg+first+(out->entry[i].cs-out->sel)/8;
+            unsigned a=segment->base+out->entry[i].ip;
+            if(!fits(out->entry[i].ip,3,segment->file)||p->ram[a+2]!=0x90) continue;
             if(word(p,a)==0x581e||word(p,a)==0xd88c) {
                 p->ram[a]=0xb8;putw16(p,a+1,out->data);
             }
@@ -497,9 +556,16 @@ unsigned ne_leaf(PC *p,const char *path,int load) {
     NELeaf candidate={0};
     File file;
     if(pc_open(p,&file,path)) return 0;
+    NE *n=&p->ne;
+    unsigned first=n->nseg,arena=n->arena,sel=n->next_sel,fixups=n->fixups;
+    NEImports imports=n->imports;
     int ok=leaf_image(p,&file,&candidate);
     close_file(&file);
-    if(!ok) return 0;
+    if(!ok) {
+        while(n->nseg>first) n->seg[--n->nseg]=(NESegment){0};
+        n->arena=arena;n->next_sel=sel;n->fixups=fixups;n->imports=imports;
+        return 0;
+    }
     for(unsigned i=0;i<63&&path[i];i++) candidate.path[i]=path[i];
     *dll=candidate;
     return dll->sel;

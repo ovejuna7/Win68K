@@ -51,13 +51,22 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
     for i=2,7 do
         tile(102+i*16,141)
     end
-    if face()==smile then
-        for j=1,7 do
-            for i=0,7 do
-                tile(102+i*16,141+j*16)
-                if face()~=smile then break end
-            end
-            if face()~=smile then break end
+    -- The message queue can be empty before the button-up redraw.
+    -- A pressed face is transient. Confirm a change on a later frame
+    -- before ending the search, then independently check the timer.
+    local function ended()
+        if face()==smile then return false end
+        emu.wait(0.5)
+        settle()
+        return face()~=smile
+    end
+    local done=ended()
+    for j=1,7 do
+        if done then break end
+        for i=0,7 do
+            tile(102+i*16,141+j*16)
+            done=ended()
+            if done then break end
         end
     end
     snap("row");assert(face()~=smile)

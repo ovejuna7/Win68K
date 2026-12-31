@@ -47,7 +47,10 @@ if '--win16-trials' in sys.argv:
     for file,alias in [('vdmservw','TRIAL'),('wzoom','GLASS'),('wddespy','DDE'),('wheapwlk','HEAPS'),('wsamplew','SAMPLE'),('nmpservw','PIPE'),('netservw','NET'),('novservw','NOV'),('parservw','PAR')]:
         files[alias+'.EXE']=Path('local/tools/watcom/binw',file+'.exe').read_bytes()
     sys.path.insert(0,str(Path(__file__).resolve().parent))
-    from ne_probe import module,linked
+    from ne_probe import module,linked,split_library
+    for stem,library in [('DUAL',split_library()),('ZERO',split_library(False)),('OOBX',split_library(target=4))]:
+        files[stem+'.EXE']=bytes(linked(7)).replace(b'MATH',stem.encode())
+        files[stem+'.DLL']=library
     files['LINK.EXE']=bytes(linked())
     files['ORD.EXE']=bytes(linked(7))
     files['MISS.EXE']=bytes(linked(8))

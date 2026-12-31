@@ -16,7 +16,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
         assert(base>=0x180000 and base<0x500000 and step<128 and get(129)<=16)
         for i=0,get(129)-1 do
             local addr=base+i*step
-            if mem:read_u16(addr+off)==id and mem:read_u16(addr+off+6)==0 then
+            if mem:read_u16(addr+off)==id and mem:read_u8(addr+off+5)==0 then
                 local s=""
                 for j=0,63 do
                     local v=mem:read_u8(addr+get(148)+j)
@@ -43,7 +43,20 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
         button:set_value(0);wait(16,seq+2)
         emu.wait(0.6);wait(93,1)
     end
-    local function key(k) typekeys(k);emu.wait(0.45);wait(93,1) end
+    local function key(k)
+        -- Natural-keyboard pulses can fall between ADB polls during
+        -- redraw. Hold the emulated key through one acknowledged press.
+        local port=m.ioport.ports[k=="/" and ":macadb:KEY2" or ":macadb:KEY1"]
+        local keyfield
+        for name,f in pairs(port.fields) do
+            if name:sub(1,1)==k then assert(not keyfield);keyfield=f end
+        end
+        assert(keyfield,"missing ADB key "..k)
+        local seq=get(16)
+        keyfield:set_value(1);wait(16,seq+1)
+        keyfield:set_value(0);emu.wait(0.6);wait(93,1)
+        expect(16,seq+1)
+    end
     local function clear() press(42,field==414 and 100 or 132) end
     control()
     typekeys("a:calc.exe\r");wait(9,8);idle("standard")

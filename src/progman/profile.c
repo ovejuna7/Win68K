@@ -1,5 +1,6 @@
 /* DOS 8.3 profiles. On disk all words are little endian, offsets relative to PMCC. */
 #include "pm.h"
+#include "../core/command.h"
 #include "sol_image.h"
 #pragma GCC optimize ("Os")
 Manager pm;
@@ -21,6 +22,15 @@ const char *pm_command(const Item *it) {
     return it->program==WIN16_APP&&it->path[0]?it->path:commands[it->program];
 }
 int pm_program(const char *s) {
+    char path[128];
+    const char *tail=command_path(path,s);
+    if(!tail) return -1;
+    if(*tail) {
+        int n=pm_len(path);
+        if(n>4&&!compare(path+n-4,".EXE")) return WIN16_APP;
+        return -1;
+    }
+    s=path;
     int len=pm_len(s),exe=len>4&&!compare(s+len-4,".EXE");
     if(exe) for(const char *p=s;*p;p++)
         if(*p==':'||*p=='\\'||*p=='/') return WIN16_APP;

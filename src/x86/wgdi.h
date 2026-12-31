@@ -93,7 +93,7 @@ static int pixel(NE *n,WDC *d,int x,int y,int ink) {
     WObject *o=object(n,d->bitmap);
     if(d->owner) {
         if(!custom_child(n,d->owner)) return -1;
-        Box b=n->control[d->owner-BUTTON].box;
+        Box b=ne_child_bounds(n,d->owner-BUTTON);
         if(!visible(d->clip,x,y)) ink=-1;
         WDC *parent=n->dc;
         Box saved=parent->clip;
@@ -129,6 +129,7 @@ static void draw_line(NE *n,WDC *d,int x,int y,int u,int v) {
     }
 }
 #include "../platform/m68k/mono_row.h"
+#include "../platform/m68k/mono_ddb.h"
 #include "../platform/m68k/mono_bits.h"
 #ifdef WIN68K_ROW_BENCH
 static unsigned packed_calls,scaled_calls;
@@ -146,7 +147,7 @@ static unsigned blit(NE *n,WDC *d,Box b,WDC *src,Box s,unsigned rop) {
     Box bounds=device(n,d);
     WObject *target=object(n,d->bitmap);
     if(d->owner&&custom_child(n,d->owner)&&src!=n->dc&&(!src||!src->owner)) {
-        Box child=n->control[d->owner-BUTTON].box;
+        Box child=ne_child_bounds(n,d->owner-BUTTON);
         WDC saved=n->dc[0];
         n->dc[0]=*d;n->dc[0].owner=0;
         Box clip=intersect(d->clip,(Box){0,0,child.w,child.h});
@@ -179,7 +180,7 @@ static unsigned blit(NE *n,WDC *d,Box b,WDC *src,Box s,unsigned rop) {
        visible(d->clip,b.x,b.y)&&visible(d->clip,b.x+b.w-1,b.y+b.h-1)) {
         if(d->owner) {
             if(!custom_child(n,d->owner)) return 0;
-            Box child=n->control[d->owner-BUTTON].box,root=device(n,n->dc);
+            Box child=ne_child_bounds(n,d->owner-BUTTON),root=device(n,n->dc);
             if(child.x<0||child.y<0||child.x+bounds.w>root.w||child.y+bounds.h>root.h)
                 goto scalar;
             s.x+=child.x;s.y+=child.y;b.x+=child.x;b.y+=child.y;
@@ -346,6 +347,11 @@ static unsigned flood(NE *n,WDC *d,int x,int y,unsigned rgb,unsigned mode) {
     #undef MARK
     return 1;
 }
+static void system_metrics(PC *p,unsigned v) {
+    memset(p->ram+v,0,31);putw16(p,v,16);putw16(p,v+2,13);putw16(p,v+4,3);
+    putw16(p,v+10,8);putw16(p,v+12,8);putw16(p,v+14,400);
+    p->ram[v+19]=32;p->ram[v+20]=126;p->ram[v+21]='?';p->ram[v+22]=32;
+}
 static unsigned gdi_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
     NE *n=&p->ne;
     #define U(i) word(p,a+(i))
@@ -374,6 +380,12 @@ static unsigned gdi_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         }
         n->dc_live&=~(1u<<(dc_index(v)));
         return 1;
+    case W_CREATEDC:case W_CREATEIC:{
+        char driver[32];
+        if(!D(12)||checked_string(p,a+12,driver,sizeof driver)<1||compare(driver,"DISPLAY")||
+           D(8)||D(4)||D(0)) return 0;
+        h=0;
+    } /* fall through */
     case W_CREATECOMPATIBLEDC:
         if(h&&!d) return 0;
         for(int i=2;i<NE_DCS;i++) if(!(n->dc_live>>i&1)) {
@@ -386,7 +398,7 @@ static unsigned gdi_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         unsigned id=create_object(n,(WObject){.type=BITMAP,.box={0,0,S(raw?10:2),S(raw?8:0)}});
         if(raw&&id&&D(0)) {
             WObject *b=object(n,id);unsigned addr=ptr(p,a,b->bytes,0);
-            if(addr) move_bytes(bitmap_data(n,b->base),p->ram+addr,b->bytes);
+            if(addr) ddb_copy(bitmap_data(n,b->base),p->ram+addr,b->bytes);
         }
         return id;
     }
@@ -473,9 +485,7 @@ static unsigned gdi_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
     }
     case W_GETTEXTMETRICS:
         v=ptr(p,a,31,1);if(!v) return 0;
-        memset(p->ram+v,0,31);putw16(p,v,16);putw16(p,v+2,13);putw16(p,v+4,3);
-        putw16(p,v+10,8);putw16(p,v+12,8);putw16(p,v+14,400);
-        p->ram[v+19]=32;p->ram[v+20]=126;p->ram[v+21]='?';p->ram[v+22]=32;return 1;
+        system_metrics(p,v);return 1;
     case W_GETPIXEL:case W_SETPIXEL:{
         int off=api==W_GETPIXEL?0:4;
         int k=pixel(n,d,S(off+2)+d->vx-d->wx,S(off)+d->vy-d->wy,off?dark(D(0)):-1);

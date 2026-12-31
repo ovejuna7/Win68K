@@ -13,8 +13,9 @@ static int dialog_text(PC *p,unsigned *pos,unsigned end,char *dst,unsigned cap) 
 static void modal_restore(PC *p) {
     NE *n=&p->ne;
     WModal *m=n->dialogs+--n->modal;
+    for(unsigned i=0;i<n->children;i++) directory_reset(n,n->control+i);
     memcpy(n->title,m->title,sizeof n->title);memcpy(n->button,m->button,sizeof n->button);
-    memcpy(n->control,m->control,sizeof n->control);
+    memcpy(n->control,m->control,sizeof m->control);
     n->window=m->window;n->child=m->child;n->visible=m->visible;n->focus=m->focus;
     n->children=m->children;n->menu=m->menu;n->proc=m->proc;n->proc_cs=m->proc_cs;
     n->runs=m->runs;n->has_pixels=m->has_pixels;n->disabled=m->disabled;
@@ -26,9 +27,15 @@ static int dialog_template(PC *p,unsigned pos,unsigned bytes,int registered) {
     unsigned end=pos+bytes;
     if(end-pos<16) return 0;
     unsigned count=p->ram[pos+4],style=farval(p,pos);
-    if(count>NE_CHILDREN) return 0;
-    int width=smaller(504,word(p,pos+9)*2+8),height=smaller(320,word(p,pos+11)*2+24);
-    n->window=(Box){(512-width)/2,(342-height)/2,width,height};
+    unsigned start=n->children;
+    if(start>control_limit(n)||count>control_limit(n)-start) return 0;
+    int units=word(p,pos+9);
+    int width=smaller(504,units*2+8),height=smaller(320,word(p,pos+11)*2+24);
+    int child=registered==3;
+    if(child) {
+        if(!start||!(style&0x40000000u)) return 0;
+        n->control[start-1].box=(Box){2*word(p,pos+5),2*word(p,pos+7),width-8,height-24};
+    } else n->window=(Box){(512-width)/2,(342-height)/2,width,height};
     pos+=13;
     char discard[2];
     char cls[32];
@@ -36,13 +43,20 @@ static int dialog_template(PC *p,unsigned pos,unsigned bytes,int registered) {
     else if(!dialog_text(p,&pos,end,discard,2)) return 0;
     if(!dialog_text(p,&pos,end,cls,sizeof cls)||
        (registered==1&&(!*cls||compare(cls,n->class_name)))||
-       !dialog_text(p,&pos,end,n->title,64)) return 0;
+       !dialog_text(p,&pos,end,child?window_text(n,BUTTON+start-1):n->title,64)) return 0;
     if(style&64) {pos+=2;if(!dialog_text(p,&pos,end,discard,2)) return 0;}
-    for(unsigned i=0;i<count;i++) {
+    for(unsigned i=start;i<start+count;i++) {
         if(pos+15>end) return 0;
         WControl *c=n->control+i;
-        c->box=(Box){2*word(p,pos),2*word(p,pos+2),2*word(p,pos+4),2*word(p,pos+6)};
-        *c=(WControl){.box=c->box};
+        c->box=(Box){2*(int16_t)word(p,pos),2*(int16_t)word(p,pos+2),2*word(p,pos+4),2*word(p,pos+6)};
+        /* Fit the horizontal dialog units to the usable client when
+           the template is wider than this display. Preserve shared edges. */
+        if(units>248) {
+            int left=(int16_t)word(p,pos),right=left+word(p,pos+4);
+            c->box.x=left*496/units;
+            c->box.w=right*496/units-c->box.x;
+        }
+        *c=(WControl){.box=c->box,.parent=child?BUTTON+start-1:0};
         c->id=word(p,pos+8);c->style=word(p,pos+10);c->style_hi=word(p,pos+12);
         unsigned type=p->ram[pos+14];pos+=15;
         if(type<128&&registered==2) {
@@ -53,8 +67,9 @@ static int dialog_template(PC *p,unsigned pos,unsigned bytes,int registered) {
             c->edit=4;c->cls=entry-n->classes;
         } else {
             if(type<128||type>133) return 0;
-            c->edit=type==128?0:type==129?1:type==132?3:2;
+            c->edit=type==128?0:type==129?1:type==131?6:type==132?3:type==133?5:2;
         }
+        if(c->edit==5&&c->box.h>22) c->box.h=22;
         if(pos>=end) return 0;
         if(p->ram[pos]==255) pos+=3;
         else if(!dialog_text(p,&pos,end,window_text(n,BUTTON+i),64)) return 0;
@@ -148,14 +163,66 @@ static int file_choice(PC *p,unsigned req,int save) {
         }
     }
     unsigned buf=farval(p,req+24),title=farval(p,req+32);
-    unsigned path=mapped(p,buf,len+1,1),leaf=title?mapped(p,title,len-base+1,1):0;
-    if(farval(p,req+28)<=len||!path||(title&&(!leaf||farval(p,req+36)<=len-base))) {
+    unsigned cap=farval(p,req+28),short_path=cap<=len;
+    unsigned path=mapped(p,buf,short_path?cap:len+1,1);
+    unsigned leaf=title?mapped(p,title,len-base+1,1):0;
+    if(!path||!cap||(title&&(!leaf||farval(p,req+36)<=len-base))) {
+        n->common_error=0x3003;return 0;
+    }
+    /* The 3.1 dialog returns offsets and the file title even on
+       FNERR_BUFFERTOOSMALL. The first WORD excludes the NUL on 3.1. */
+    if(leaf) for(unsigned i=base;i<=len;i++) {
+        unsigned c=(uint8_t)name[i];
+        p->ram[leaf+i-base]=c>='a'&&c<='z'?c-32:c;
+    }
+    putw16(p,req+52,base);putw16(p,req+54,ext);
+    if(short_path) {
+        if(cap>=2) putw16(p,path,len);
+        if(cap>=3) p->ram[path+2]=0;
         n->common_error=0x3003;return 0;
     }
     memcpy(p->ram+path,name,len+1);
-    if(leaf) memcpy(p->ram+leaf,name+base,len-base+1);
-    putw16(p,req+52,base);putw16(p,req+54,ext);
     return 1;
+}
+/* Hook continuations use the ordinary checked guest callback stack.
+   No mapped pointers survive reentry. A handled command stays open. */
+enum { FONT_INIT=64,FONT_COMMAND,FONT_DESTROY,FONT_BLUR,FONT_FOCUS };
+static void font_hook(PC *p,WModal *m,unsigned phase,unsigned arg,unsigned param) {
+    NE *n=&p->ne;
+    unsigned msg=phase==FONT_INIT?0x110:phase==FONT_COMMAND?WM_COMMAND:WM_DESTROY;
+    p->waiting=0;
+    callback(p,msg,arg,param,param>>16,0);
+    if(p->stop) return;
+    n->frame[n->depth-1].send=phase;
+    p->s[CS]=m->hook>>16;p->ip=(uint16_t)m->hook;
+}
+static void font_focus(PC *p,WModal *m,unsigned phase) {
+    p->waiting=0;
+    callback(p,phase==FONT_BLUR?8:7,0,0,0,0);
+    if(p->stop) return;
+    p->ne.frame[p->ne.depth-1].send=phase;
+    p->s[CS]=m->proc_cs;p->ip=m->proc;
+}
+static void font_command(PC *p,WModal *m,unsigned id) {
+    WControl *style=p->ne.control+3;
+    if(id==3) {
+        style->checked^=1;
+        if(style->checked) memcpy(style->text,"Bold",5);
+        else memcpy(style->text,"Regular",8);
+        p->ne.dirty=1;p->waiting=1;return;
+    }
+    unsigned cf=mapped(p,m->request,46,1),lf=cf?mapped(p,farval(p,cf+8),50,1):0;
+    if(id==1&&lf) {
+        memset(p->ram+lf,0,50);
+        putw16(p,lf,(uint16_t)-12);putw16(p,lf+8,style->checked?700:400);
+        memcpy(p->ram+lf+18,"System",7);
+        putw16(p,cf+12,90);
+        putw16(p,cf+40,style->checked?0x2101:0x2401); /* screen raster */
+    } else id=0;
+    m->result=id;
+    if(m->notify_focus) font_focus(p,m,FONT_FOCUS);
+    else if(m->hook) font_hook(p,m,FONT_DESTROY,0,0);
+    else modal_restore(p);
 }
 static int modal_start(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;
@@ -166,7 +233,7 @@ static int modal_start(PC *p,unsigned api,unsigned a) {
         .disabled=n->disabled,.runs=n->runs,.has_pixels=n->has_pixels,.depth=n->depth};
     memcpy(m->title,n->title,sizeof m->title);memcpy(m->button,n->button,sizeof m->button);
     memcpy(m->control,n->control,sizeof m->control);
-    memset(n->control,0,sizeof n->control);n->button[0]=0;
+    memset(n->control,0,sizeof m->control);n->button[0]=0;
     n->runs=n->has_pixels=n->children=n->focus=n->disabled=n->menu=n->menu_open=0;
     n->dirty=n->visible=1;n->capture=n->captured=0;
     if(api==W_GETOPENFILENAME||api==W_GETSAVEFILENAME) {
@@ -180,7 +247,7 @@ static int modal_start(PC *p,unsigned api,unsigned a) {
         while(i<cap&&i<64&&(n->button[i]=p->ram[start+i])) i++;
         if(i==cap||i==64) goto fail;
         if(n->button[0]=='*') n->button[0]=0;
-        n->common_error=0;n->font_request=req;
+        n->common_error=0;m->request=farval(p,a);
         if(m->plain==3) memcpy(n->title,"Open",5);
         else memcpy(n->title,"Save As",8);
         n->window=(Box){48,105,416,110};
@@ -197,12 +264,24 @@ static int modal_start(PC *p,unsigned api,unsigned a) {
         if(api==W_CHOOSEFONT) {
             unsigned request=mapped(p,farval(p,a),46,1);
             if(!request||farval(p,request)<46||!mapped(p,farval(p,request+8),50,1)) goto fail;
-            n->font_request=request;
+            m->request=farval(p,a);
+            if(farval(p,request+14)&8) {
+                m->hook=farval(p,request+26);
+                if(!code_address(p,m->hook>>16,(uint16_t)m->hook)||n->depth>=4) {
+                    n->common_error=11;goto fail;
+                }
+            }
+            n->common_error=0;
             memcpy(n->title,"Font",5);
             memcpy(n->button,"System",7);
             n->control[2]=(WControl){.box={210,48,68,23},.id=2,.text="Cancel"};
             n->control[3]=(WControl){.box={90,6,120,22},.id=3,.text="Regular"};
             n->children=4;
+            if(word(p,request+4)==WINDOW&&m->focus==WINDOW&&m->proc_cs) {
+                if(n->depth>=4||!code_address(p,m->proc_cs,m->proc)) goto fail;
+                m->notify_focus=1;font_focus(p,m,FONT_BLUR);return 1;
+            }
+            if(m->hook) {font_hook(p,m,FONT_INIT,n->focus,m->request);return 1;}
         } else {
             memcpy(n->title,"About ",6);
             if(string(p,a+6,n->title+6,sizeof n->title-6)<0) goto fail;
@@ -252,10 +331,28 @@ static int modal_start(PC *p,unsigned api,unsigned a) {
 fail:
     m->result=m->plain?0:65535;modal_restore(p);return 0;
 }
+/* Apply automatic button state before the parent observes BN_CLICKED. */
+static void button_state(NE *n,unsigned i) {
+    WControl *c=n->control+i;
+    unsigned type=c->style&15;
+    if(c->edit) return;
+    if(type==3) c->checked^=1;
+    if(type==6) c->checked=(c->checked+1)%3;
+    if(type==9) {
+        unsigned first=i;
+        while(first&&!(n->control[first].style_hi&2)&&n->control[first-1].parent==c->parent) first--;
+        for(unsigned j=first;j<n->children;j++) {
+            WControl *other=n->control+j;
+            if(other->parent!=c->parent||(j!=first&&(other->style_hi&2))) break;
+            if(!other->edit&&(other->style&15)==9) other->checked=i==j;
+        }
+    }
+    n->dirty=1;
+}
 static void dialog_input(PC *p,int key,int x,int y,int down) {
     NE *n=&p->ne;WModal *m=n->dialogs+n->modal-1;
     if(!p->waiting||m->depth!=n->depth) return;
-    unsigned id=0,control=0;
+    unsigned id=0,control=0,notification=0;
     if(key==27) id=m->plain&&n->children==2?1:2;
     if(key==13) id=m->plain==1?n->control[1].id:1;
     if(m->plain==1&&n->control[1].id==6) {
@@ -281,9 +378,11 @@ static void dialog_input(PC *p,int key,int x,int y,int down) {
         if(n->capture==1) id=2;
         if(n->capture>=BUTTON) {
             unsigned i=n->capture-BUTTON;
-            if(visible(ne_control(n,i),x,y)&&!n->control[i].edit) {
+            if(visible(ne_control(n,i),x,y)&&directory_pick(n,i,y)) {
+                id=n->control[i].id;control=BUTTON+i;notification=1;
+            } else if(visible(ne_control(n,i),x,y)&&!n->control[i].edit) {
                 id=n->control[i].id;control=BUTTON+i;
-                if((n->control[i].style&15)==3) n->control[i].checked^=1;
+                button_state(n,i);
             }
         }
         n->capture=0;n->dirty=1;
@@ -293,30 +392,22 @@ static void dialog_input(PC *p,int key,int x,int y,int down) {
     p->waiting=0;
     if(m->plain) {
         if(m->plain==3||m->plain==4) {
-            int ok=id==1?file_choice(p,n->font_request,m->plain==4):0;
+            unsigned req=mapped(p,m->request,72,1);
+            int ok=id==1&&req?file_choice(p,req,m->plain==4):0;
+            if(!req) n->common_error=1;
             if(ok<0) {p->waiting=1;return;}
-            id=ok;n->font_request=0;
+            id=ok;
         } else if(m->plain==2) {
-            WControl *style=n->control+3;
-            if(id==3) {
-                style->checked^=1;
-                if(style->checked) memcpy(style->text,"Bold",5);
-                else memcpy(style->text,"Regular",8);
-                p->waiting=1;return;
-            }
-            unsigned cf=n->font_request,lf=mapped(p,farval(p,cf+8),50,1);
-            if(id==1&&lf) {
-                memset(p->ram+lf,0,50);
-                putw16(p,lf,12);putw16(p,lf+8,style->checked?700:400);
-                memcpy(p->ram+lf+18,"System",7);
-                putw16(p,cf+12,90);
-            } else id=0;
-            n->font_request=0;
+            if(m->hook) {
+                m->result=id;
+                font_hook(p,m,FONT_COMMAND,id,control?control:BUTTON+id);
+            } else font_command(p,m,id);
+            return;
         }
         m->result=id;modal_restore(p);
     }
     else {
-        callback(p,WM_COMMAND,id,control,0,0);
+        callback(p,WM_COMMAND,id,control,notification,0);
         if(!p->stop) n->frame[n->depth-1].send=2;
     }
 }

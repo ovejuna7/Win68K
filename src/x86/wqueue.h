@@ -1,6 +1,6 @@
 static unsigned load_menu(PC *p,unsigned name,int indirect) {
     NE *n=&p->ne;
-    unsigned a,end,parent=0;
+    unsigned a,end,parent=0,last_parent=0;
     if(indirect) {
         a=mapped(p,name,4,0);if(!a) return 0;
         end=a+readable_span(p,name);
@@ -13,7 +13,8 @@ static unsigned load_menu(PC *p,unsigned name,int indirect) {
     a+=4+word(p,a+2);n->menu_count=0;
     while(a<end&&end-a>=2&&n->menu_count<NE_MENU) {
         unsigned i=n->menu_count++,flags=word(p,a);a+=2;
-        n->item[i].flags=flags;n->item[i].parent=parent;
+        n->item[i].flags=flags&~128u; /* MF_END belongs to the template only. */
+        n->item[i].parent=parent;
         if(!(flags&16)) {
             if(a+2>end) return 0;
             n->item[i].id=word(p,a);a+=2;
@@ -25,9 +26,9 @@ static unsigned load_menu(PC *p,unsigned name,int indirect) {
         }
         if(a>=end) return 0;
         n->item[i].label[j]=0;a++;
-        if(flags&16) {if(parent) return 0;parent=i+1;}
+        if(flags&16) {if(parent) return 0;parent=i+1;last_parent=flags&128;}
         else if(flags&128) {
-            if(!parent||n->item[parent-1].flags&128) return 0x300;
+            if(!parent||last_parent) return 0x300;
             parent=0;
         }
     }

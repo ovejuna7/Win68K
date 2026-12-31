@@ -66,6 +66,7 @@ static void wave_complete(PC *p) {
     WaveOutput *w=&p->wave;
     if(!w->playing) return;
     if(w->stop) w->stop();
+    if(w->playing==3) {w->playing=0;return;}
     if(w->playing==2) {
         w->playing=0;
         if(p->mci.notify) post(p,p->mci.notify,0x3b9,w->pos>=w->length?1:4,1,0);
@@ -147,6 +148,70 @@ static unsigned wave_output(PC *p,unsigned api,unsigned a) {
    At play time the selected band is read into unused workspace and
    synchronously copied by the output device before this gate returns. */
 enum { MCI_WAVE=1, MCI_INVALID_DEVICE=257, MCI_UNSUPPORTED=274 };
+static int wave_file(File *file,MCIAudio *wave) {
+    RiffChunk root={.type=WAVE_ID},fmt={.id=FMT_ID},data={.id=DATA_ID};
+    uint8_t header[16];
+    if(!riff_find(file,&root,file->item.size,32)||
+       !riff_find(file,&fmt,root.offset+root.size,16)||fmt.size<16||
+       read_file(file,header,16)!=16||!wave_format(header)||
+       !seek_file(file,root.offset+4)||!riff_find(file,&data,root.offset+root.size,16)||
+       !data.size||data.size>32768) return 0;
+    wave->rate=riff_u32(header+4);wave->bytes=data.size;wave->start=data.offset;
+    return 1;
+}
+/* Memory resources need a checked extent before scanning padded chunks. */
+static int wave_memory(const uint8_t *raw,unsigned size,MCIAudio *wave) {
+    if(size<12||riff_u32(raw+8)!=WAVE_ID) return 0;
+    for(unsigned i=12;i<size;) {
+        if(size-i<8) return 0;
+        unsigned id=riff_u32(raw+i),len=riff_u32(raw+i+4),end;
+        i+=8;
+        if(!riff_end(i,len,size,&end)) return 0;
+        if(id==FMT_ID) {
+            if(wave->rate||len<16||!wave_format(raw+i)) return 0;
+            wave->rate=riff_u32(raw+i+4);
+        }
+        if(id==DATA_ID) {
+            if(wave->bytes||!len||len>32768) return 0;
+            wave->start=i;wave->bytes=len;
+        }
+        i=end;
+    }
+    return wave->rate&&wave->bytes;
+}
+static unsigned play_sound(PC *p,unsigned a) {
+    WaveOutput *w=&p->wave;
+    unsigned flags=word(p,a),src=farval(p,a+2);
+    if(!src) {
+        if(w->playing==3) wave_complete(p);
+        return 1;
+    }
+    /* Asynchronous PCM only. No silent synchronous completion or alias fallback. */
+    if(!(flags&1)||(flags&~23u)||w->opened||p->mci.open||
+       (w->playing&&(w->playing!=3||(flags&16)))||(p->peer&&p->peer->wave.playing)) return 0;
+    MCIAudio sound={0};
+    unsigned pos;
+    if(flags&4) {
+        pos=mapped(p,src,12,0);
+        if(!pos||farval(p,pos)!=RIFF_ID) return 0;
+        unsigned len=farval(p,pos+4);
+        if(len>65528||!mapped(p,src,len+8,0)||!wave_memory(p->ram+pos,len+8,&sound)) return 0;
+        pos+=sound.start;
+    } else {
+        File file;
+        if(checked_string(p,a+2,sound.path,sizeof sound.path)<1||pc_open(p,&file,sound.path)) return 0;
+        int ok=wave_file(&file,&sound);
+        pos=ok?hole(p,0,sound.bytes,0):0;
+        ok=pos&&seek_file(&file,sound.start)&&read_file(&file,p->ram+pos,sound.bytes)==(int)sound.bytes;
+        close_file(&file);
+        if(!ok) return 0;
+    }
+    if(w->playing) wave_complete(p);
+    if(w->play&&!w->play(p->ram+pos,sound.bytes,sound.rate)) return 0;
+    w->length=sound.bytes;w->rate=sound.rate;w->pos=0;
+    w->epoch=w->now?w->now():p->ne.time;w->playing=3;
+    return 1;
+}
 static unsigned mci_wave(PC *p,unsigned a) {
     WaveOutput *w=&p->wave;
     MCIAudio *m=&p->mci;
@@ -165,16 +230,9 @@ static unsigned mci_wave(PC *p,unsigned a) {
         if(flags&0x200) {
             File file;
             if(string(p,b+12,next.path,sizeof next.path)<1||pc_open(p,&file,next.path)) return 275;
-            RiffChunk root={.type=WAVE_ID},fmt={.id=FMT_ID},data={.id=DATA_ID};
-            uint8_t header[16];
-            int ok=riff_find(&file,&root,file.item.size,32)&&
-                riff_find(&file,&fmt,root.offset+root.size,16)&&fmt.size>=16&&
-                read_file(&file,header,16)==16&&wave_format(header)&&
-                seek_file(&file,root.offset+4)&&riff_find(&file,&data,root.offset+root.size,16)&&
-                data.size&&data.size<=32768;
+            int ok=wave_file(&file,&next);
             close_file(&file);
             if(!ok) return 296;
-            next.rate=riff_u32(header+4);next.bytes=data.size;next.start=data.offset;
         }
         *m=next;putw16(p,b+4,MCI_WAVE);return 0;
     }
@@ -272,8 +330,9 @@ static unsigned multimedia(PC *p,unsigned api,unsigned a) {
     switch(api) {
     case W_WAVEOUTGETNUMDEVS:return 1;
     case W_MIDIOUTGETNUMDEVS:case W_MIDIINGETNUMDEVS:case W_AUXGETNUMDEVS:
-    case W_WAVEINGETNUMDEVS:case W_SNDPLAYSOUND:case W_MCIGETERRORSTRING:
+    case W_WAVEINGETNUMDEVS:case W_MCIGETERRORSTRING:
         return 0;
+    case W_SNDPLAYSOUND:return play_sound(p,a);
     case W_WAVEINOPEN:return 2;
     case W_MCISENDCOMMAND:return mci_wave(p,a);
     case W_MCISENDSTRING:return mci_string(p,a);

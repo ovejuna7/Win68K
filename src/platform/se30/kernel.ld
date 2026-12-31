@@ -9,7 +9,9 @@ SECTIONS {
        still share the normal kernel BSS and are cleared at startup. */
     .desk 0x340000 : {
         __desk = .;
-        *desk.o(.text* .rodata* .data*)
+        /* Place the guest scheduler in the existing boot transfer's
+           unused tail. Keep both independent load limits unchanged. */
+        EXCLUDE_FILE (*guest-desk.o) *desk.o(.text* .rodata* .data*)
         *(.deskart)
         . = ALIGN(512);
         __desk_end = .;

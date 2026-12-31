@@ -594,8 +594,25 @@ enum { GET_VERSION,WAIT_EVENT,GET_MODULE,LENGTH,INIT_TASK,MESSAGE_BOX,INIT_APP,
        W_MMIOGETINFO,
        W_MMIODESCEND,
        W_MMIOASCEND,
-       W_MMIOCREATECHUNK,NE_APIS };
-typedef struct { const char *dll,*name; unsigned ordinal,bytes; } NEImport;
+       W_MMIOCREATECHUNK,W_FLASHWINDOW,
+       W_MAPVIRTUALKEY, W_GETKEYNAMETEXT, W_HILITEMENUITEM, W_CHANGEMENU,
+       W_ACCESSRESOURCE, W_ENUMFONTS, W_ENUMFONTFAMILIES,
+       W_REGOPENKEY, W_REGDELETEKEY, W_REGENUMKEY, W_GETDRIVERMODULEHANDLE, W_GETNEXTDRIVER, W_SETSYSCOLORS, W_FRAMERGN, W_SETCLIPBOARDVIEWER, W_GETCLIPBOARDVIEWER, W_CHANGECLIPBOARDCHAIN,
+       W_ISWINOLDAPTASK, W_ARRANGEICONICWINDOWS, W_SWITCHTOTHISWINDOW, W_CASCADECHILDWINDOWS, W_TILECHILDWINDOWS,
+       W_GETMETAFILEBITS, W_SETMETAFILEBITS,
+       W_DLGDIRSELECT, W_DLGDIRLIST,
+       W_DEFFRAMEPROC, W_DEFMDICHILDPROC, W_TRANSLATEMDISYSACCEL,
+       W_ENUMWINDOWS,NE_APIS };
+#ifdef __m68k__
+typedef struct { uint16_t name,ordinal; uint8_t dll,bytes; } NEImport;
+extern const char ne_strings[];
+static inline const char *import_dll(const NEImport *a) {return ne_strings+a->dll;}
+static inline const char *import_name(const NEImport *a) {return ne_strings+a->name;}
+#else
+typedef struct { const char *dll,*name; uint16_t ordinal,bytes; } NEImport;
+static inline const char *import_dll(const NEImport *a) {return a->dll;}
+static inline const char *import_name(const NEImport *a) {return a->name;}
+#endif
 extern const NEImport ne_imports[NE_APIS];
 typedef struct {
     uint16_t sel;
@@ -620,17 +637,21 @@ typedef struct {
 } WObject;
 typedef struct {
     unsigned base;
-    uint16_t sel,refs,used,pinned,data,heap,start,initializing,local_base;
+    uint16_t sel,refs,used,pinned,data,heap,start,initializing,local_base,initial_cs;
     NEBlock *local;
     char path[64];
-    struct {uint16_t ordinal,ip;char name[32];} entry[16];
+    struct {uint16_t ordinal,ip,cs;char name[32];} entry[18];
 } NELeaf;
-enum { NE_CHILDREN=16, NE_MENU=88, NE_DCS=14, NE_CLASSES=12 };
+enum { NE_CHILDREN=16, NE_LARGE_CHILDREN=40, NE_MENU=88, NE_DCS=14, NE_CLASSES=12 };
 typedef struct {uint16_t id,flags,parent;char label[32];} WMenu;
 typedef struct {char name[32];uint8_t raw[26];} WClass;
-typedef struct {Box box;uint16_t id,checked,edit,hidden,style,cls,bars,style_hi;uint8_t extra[12];char text[64];} WControl;
+typedef struct {Box box;uint16_t id,checked;uint8_t edit,hidden;uint16_t style;uint8_t cls,bars;uint16_t style_hi,parent;uint8_t extra[12];char text[64];} WControl;
+enum { MDI_FRAME=0x80 };
 static inline Box control_client(const WControl *c) {
     Box b=c->box;
+    if(c->bars&MDI_FRAME) {
+        b.x+=2;b.y+=18;b.w=b.w>4?b.w-4:0;b.h=b.h>20?b.h-20:0;
+    }
     if((c->bars&2)&&b.w>=12) b.w-=12;
     if((c->bars&1)&&b.h>=12) b.h-=12;
     return b;
@@ -640,8 +661,9 @@ typedef struct {
     WControl control[NE_CHILDREN];
     Box window,child;
     uint16_t visible,focus,children,menu,proc,proc_cs,runs,has_pixels;
-    unsigned disabled;
-    uint16_t end,result,depth,plain;
+    uint64_t disabled;
+    uint16_t end,result,depth,plain,notify_focus;
+    unsigned request,hook;
 } WModal;
 typedef struct {
     struct {
@@ -649,8 +671,8 @@ typedef struct {
         uint16_t owner,handle,len,limit,mark,pos,first,modified,undo,oldlen,oldmark,oldpos,oldmod;
     } edit;
     struct {unsigned ref;uint16_t msg,active,down;char query[64];Box box;} find;
-    unsigned font_request,time_reads,last_time;
-    uint16_t inactive,system_menu,erase,accept_files,common_error;
+    unsigned time_reads,last_time;
+    uint16_t inactive,flash,system_menu,erase,accept_files,common_error;
     WModal *dialogs;
     unsigned modal;
     NELeaf dll;
@@ -666,13 +688,16 @@ typedef struct {
     uint8_t cls[90];
     WClass classes[NE_CLASSES];
     struct {uint16_t resource,icon;} image[16];
-    unsigned beep,dialog_arg,paint_pending,resize_pending;
+    unsigned beep,dialog_arg;
+    uint64_t paint_pending,resize_pending;
     Box deferred[NE_CHILDREN];
     uint16_t deferring,deferred_mask,show_mask,hide_mask;
     unsigned stamp[NE_EVENTS],message_time;
     uint16_t queue_limit,new_events;
     NEBlock global[NE_BLOCKS],local[NE_BLOCKS];
-    uint16_t lib_refs[7];
+    struct { unsigned base,pos,size; char path[16]; uint16_t mode,sequence; } temp;
+    uint16_t lib_refs[8],driver,viewer,clip_changed;
+    uint8_t reg_refs[16];
     unsigned mode,error_mode,task,tasks,resource_names,resource_len;
     uint16_t menu,menu_count,menu_open,menu_created;
     uint16_t opened,opener,clip_owner,format,clip_handle,text_copy,caret,caret_shown,cw,ch,cx,cy,blink,swapped;
@@ -692,9 +717,10 @@ typedef struct {
     unsigned workspace_size,spill,spill_bytes;
     Surface screen;
     struct {int16_t x,y; char text[80];} run[12];
-    unsigned style,extended,extra_size,focus,captured,disabled,children,mouse_owner;
+    unsigned style,extended,extra_size,focus,captured,children,mouse_owner;
+    uint64_t disabled;
     uint8_t extra[64];
-    WControl control[NE_CHILDREN];
+    WControl standard[NE_CHILDREN],*control;
     int mx,my,cursor,cursor_count,double_click,scroll[2][3];
     int tx,ty,visible,painting,dirty,quit,exit_code;
     int pressed,capture,dx,dy;
@@ -705,5 +731,53 @@ typedef struct {
     struct {RasterLine line;unsigned proc,arg;} dda[4];
     uint16_t sound_open,alternate,client_button,client_stride;
 } NE;
+
+/* Directory snapshots use an unselectable reservation in the existing
+   global arena. Names, never disk iterators, survive a media change. */
+typedef struct { uint8_t count,top; char row[132][16]; } WDirectory;
+static inline WDirectory *directory_rows(NE *n,const WControl *c) {
+    unsigned k=c->extra[0];
+    if(c->edit!=6||!k||k>NE_BLOCKS||!n->workspace) return 0;
+    NEBlock *b=n->global+k-1;
+    if(b->sel||b->handle!=65535||b->size!=sizeof(WDirectory)||
+       b->base>n->workspace_size||b->size>n->workspace_size-b->base) return 0;
+    return (WDirectory *)(void *)(n->workspace+b->base);
+}
+/* Large modeless templates use unmapped task storage. Modal dialogs
+   borrow the first sixteen slots and leave the rest untouched. */
+static inline unsigned control_limit(const NE *n) {
+    return n->modal||n->control==n->standard?NE_CHILDREN:NE_LARGE_CHILDREN;
+}
+/* Caption appearance is independent of input ownership. */
+static inline int ne_caption_active(const NE *n) {return !n->inactive != !!n->flash;}
+static inline void ne_activate(NE *n,int active) {
+    if(n->inactive==!!active) n->flash=0;
+    n->inactive=!active;
+}
+static inline int ne_flash(NE *n,int invert) {
+    int previous=ne_caption_active(n);
+    n->flash=invert&&!n->flash;
+    if(previous!=ne_caption_active(n)) n->dirty=1;
+    return previous;
+}
+/* Positions in the window table are relative to the immediate parent.
+   Children are allocated after their parent. Only follow older slots. */
+static inline int ne_child_hidden(const NE *n,unsigned i) {
+    for(;;) {
+        const WControl *c=n->control+i;
+        if(c->hidden) return 1;
+        if(c->parent<2||c->parent-2u>=i) return 0;
+        i=c->parent-2;
+    }
+}
+static inline Box ne_child_bounds(const NE *n,unsigned i) {
+    Box b=n->control[i].box;
+    while(n->control[i].parent>=2&&n->control[i].parent-2u<i) {
+        i=n->control[i].parent-2;
+        Box parent=control_client(n->control+i);
+        b.x+=parent.x;b.y+=parent.y;
+    }
+    return b;
+}
 static inline int ne_pitch(const NE *n) {return n->client_stride?n->client_stride:64;}
 #endif

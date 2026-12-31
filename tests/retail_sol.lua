@@ -3,15 +3,6 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
         print(name,m.time:as_double(),get(9),get(81),get(82),get(93),get(121),get(123),get(130),get(132),get(138))
         screen:snapshot(name..".png");io.flush()
     end
-    local function idle()
-        emu.wait(0.6)
-        for i=1,6500 do
-            if get(9)~=8 then break end
-            if get(93)==1 and get(132)==0 then emu.wait(0.25);return end
-            emu.wait(0.05)
-        end
-        snap("stalled");error("did not reach idle")
-    end
     local mem=m.devices[":maincpu"].spaces["program"]
     local function hash(left,right,top,bottom)
         local sum=0
@@ -21,6 +12,31 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
         return sum
     end
     local function tableau() return hash(1,62,141,265) end
+    local function idle(playing)
+        emu.wait(0.6)
+        local image,seen
+        for i=1,6500 do
+            if get(9)~=8 then break end
+            if get(93)==1 and get(132)==0 then emu.wait(0.25);return end
+            -- A 250 ms timer can occupy every sample even while input
+            -- drains. Require the same play area across multiple callbacks
+            -- with no capture and no queued messages at both endpoints.
+            if playing and get(132)==0 and get(165)==0 and get(138)>0 then
+                local calls=get(122)
+                if not seen or calls>=seen+3 then
+                    -- The card back can animate indefinitely. Check the
+                    -- tableau and waste, excluding only the stock back.
+                    local now=tableau()~hash(13,23,44,136)
+                    if seen and image==now then
+                        print("stable board",seen,calls,get(138));return
+                    end
+                    image,seen=now,calls
+                end
+            end
+            emu.wait(0.05)
+        end
+        snap("stalled");error("did not reach idle")
+    end
     control()
     typekeys("a:sol.exe\r")
     wait(9,8);idle();snap("deal")
@@ -28,7 +44,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
         travel(x,y)
         button:set_value(1);wait(132,1)
         emu.wait(1);travel(u,v);emu.wait(2)
-        button:set_value(0);idle()
+        button:set_value(0);idle(true)
     end
     -- Record exact pixels too. The application sometimes leaves side
     -- pixels in the rounded lower corners of the destination after Undo.
@@ -60,7 +76,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
     snap("move")
     assert(sx and hash((sx+7)//8,(sx+64)//8,149,244)~=source and hash((dx+7)//8,(dx+64)//8,149,265)~=dest and get(132)==0,"move")
     assert(get(138)>0,"timer")
-    click(20,28);click(20,75);idle();snap("undo")
+    click(20,28);click(20,75);idle(true);snap("undo")
     local corners=0
     for i,v in pairs(original) do
         local delta=v~mem:read_u8(0x110000+i)
@@ -75,10 +91,10 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
     end
     assert(corners<=4);print("undo corner pixels",corners,"destination",column)
     local empty=hash(13,23,44,136)
-    click(40,75);idle();snap("stock")
+    click(40,75);idle(true);snap("stock")
     assert(hash(13,23,44,136)~=empty,"stock")
-    click(20,28);idle();snap("menu")
-    click(20,43);idle();snap("restart")
+    click(20,28);idle(true);snap("menu")
+    click(20,43);idle(true);snap("restart")
     assert(tableau()~=initial and hash(13,23,44,136)==empty,"deal")
     click(10,9);wait(9,2);expect(81,1);expect(83,0)
     control()

@@ -1,8 +1,165 @@
 /* Small task-local USER tables. Keep the handles disjoint from window
    handles and map pointers only while running a single gate. */
+/* US keyboard, set 1 scan codes. Keep extended prefixes out of the
+   legacy MapVirtualKey return value. */
+static unsigned virtual_key(unsigned code,unsigned mode) {
+    static const uint8_t scan[]={
+        0,27,'1','2','3','4','5','6','7','8','9','0',189,187,8,9,
+        'Q','W','E','R','T','Y','U','I','O','P',219,221,13,17,
+        'A','S','D','F','G','H','J','K','L',186,222,192,16,220,
+        'Z','X','C','V','B','N','M',188,190,191,16,106,18,32,20,
+        112,113,114,115,116,117,118,119,120,121,144,145,
+        36,38,33,109,37,101,39,107,35,40,34,45,46,0,0,226,122,123
+    };
+    if(!code||code>255) return 0;
+    if(mode==1) return code<sizeof scan?scan[code]:0;
+    if(mode==0) {
+        static const uint8_t keypad[]={82,79,80,81,75,76,77,71,72,73};
+        if(code>=96&&code<=105) return keypad[code-96];
+        if(code==110) return 83;
+        if(code==111) return 53;
+        for(unsigned i=1;i<sizeof scan;i++) if(scan[i]==code) return i;
+    }
+    if(mode==2) {
+        if((code>='A'&&code<='Z')||(code>='0'&&code<='9')||code==32||
+           code==8||code==9||code==13||code==27) return code;
+        if(code>=186&&code<=192) return ";=,-./\x60"[code-186];
+        if(code>=219&&code<=222) return "[\\]'"[code-219];
+        if(code>=96&&code<=105) return '0'+code-96;
+    }
+    return 0;
+}
+static const char *key_name(unsigned bits,char buf[4]) {
+    unsigned sc=bits&255,vk=virtual_key(sc,1),c=virtual_key(vk,2);
+    int right=(bits&768)==256;
+    switch(vk) {
+    case 8:return "Backspace";
+    case 9:return "Tab";
+    case 13:return right?"Num Enter":"Enter";
+    case 16:return sc==54&&!(bits&512)?"Right Shift":"Shift";
+    case 17:return right?"Right Ctrl":"Ctrl";
+    case 18:return right?"Right Alt":"Alt";
+    case 20:return "Caps Lock";
+    case 27:return "Esc";
+    case 32:return "Space";
+    case 33:return "Page Up";
+    case 34:return "Page Down";
+    case 35:return "End";
+    case 36:return "Home";
+    case 37:return "Left";
+    case 38:return "Up";
+    case 39:return "Right";
+    case 40:return "Down";
+    case 45:return "Insert";
+    case 46:return "Delete";
+    case 144:return "Num Lock";
+    case 145:return "Scroll Lock";
+    }
+    if(vk>=112&&vk<=123) {
+        unsigned k=vk-111,j=1;
+        buf[0]='F';if(k>=10) buf[j++]='1';
+        buf[j++]='0'+k%10;buf[j]=0;
+    } else {buf[0]=c;buf[1]=0;}
+    return buf;
+}
+/* Volatile classes tree. One default REG_SZ value per key. Handles
+   belong to the caller, contents live until deletion or reboot. */
+typedef struct {uint16_t parent;char name[32],value[80];} ClassKey;
+static ClassKey class_keys[16];
+static unsigned registry_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
+    NE *n=&p->ne;
+    unsigned key=farval(p,a+bytes-4);
+    if(!key||key>16||(key!=1&&!n->reg_refs[key-1])) return 2;
+    if(api==W_REGCLOSEKEY) {
+        if(key!=1) n->reg_refs[key-1]--;
+        return 0;
+    }
+    if(api==W_REGENUMKEY) {
+        unsigned index=farval(p,a+8);
+        for(unsigned i=1;i<16;i++) if(class_keys[i].parent==key&&!index--) {
+            unsigned len=0;
+            while(class_keys[i].name[len]) len++;
+            if(farval(p,a)<=len) return 7;
+            return copy_out(p,farval(p,a+4),class_keys[i].name,len+1)==len?0:7;
+        }
+        return 2;
+    }
+    char path[96]={0};
+    unsigned name=a+bytes-8;
+    if(farval(p,name)&&checked_string(p,name,path,sizeof path)<0) return 7;
+    unsigned opening=api==W_REGOPENKEY||api==W_REGCREATEKEY;
+    unsigned out=opening?mapped(p,farval(p,a),4,1):0;
+    if(opening&&!out) return 7;
+    unsigned created=0,err=7;
+    char *s=path;
+    while(*s) {
+        unsigned len=0,free_slot=0,next=0;
+        while(s[len]&&s[len]!='\\') len++;
+        if(!len||len>=32) goto rollback;
+        int more=s[len]!=0;
+        s[len]=0;
+        for(unsigned i=1;i<16;i++) {
+            ClassKey *child=class_keys+i;
+            if(!child->parent&&!free_slot) free_slot=i;
+            if(child->parent==key&&!compare(s,child->name)) {next=i;break;}
+        }
+        if(!next) {
+            if(api!=W_REGCREATEKEY) return 2;
+            if(!free_slot) {err=6;goto rollback;}
+            next=free_slot;created|=1u<<next;
+            class_keys[next].parent=key;
+            memcpy(class_keys[next].name,s,len+1);
+        }
+        key=next+1;s+=len+more;
+    }
+    ClassKey *node=class_keys+key-1;
+    if(opening) {
+        if(n->reg_refs[key-1]==255) return 6;
+        if(key!=1) n->reg_refs[key-1]++;
+        putw16(p,out,key);putw16(p,out+2,0);return 0;
+    }
+    if(api==W_REGDELETEKEY) {
+        if(key==1||n->reg_refs[key-1]||(p->peer&&p->peer->ne.reg_refs[key-1])) return 8;
+        for(unsigned i=1;i<16;i++) if(class_keys[i].parent==key) return 8;
+        *node=(ClassKey){0};return 0;
+    }
+    if(api==W_REGSETVALUE) {
+        unsigned count=farval(p,a),src=mapped(p,farval(p,a+4),count,0);
+        if(farval(p,a+8)!=1||!src||!count||count>sizeof node->value||p->ram[src+count-1]) return 7;
+        memcpy(node->value,p->ram+src,count);return 0;
+    }
+    unsigned len=1,size=mapped(p,farval(p,a),4,1);
+    if(!size) return 7;
+    while(node->value[len-1]) len++;
+    if(farval(p,a+4)) {
+        if(farval(p,size)<len) return 4;
+        unsigned dst=mapped(p,farval(p,a+4),len,1);
+        if(!dst) return 7;
+        memcpy(p->ram+dst,node->value,len);
+    }
+    putw16(p,size,len);putw16(p,size+2,0);return 0;
+rollback:
+    for(unsigned i=1;i<16;i++) if(created>>i&1) class_keys[i]=(ClassKey){0};
+    return err;
+}
 static unsigned menu_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
     NE *n=&p->ne;
     unsigned h=word(p,a+bytes-2),flags=word(p,a);
+    unsigned item=bytes>=4?word(p,a+bytes-4):0;
+    unsigned mode=0,id=0,text=0;
+    if(api==W_HILITEMENUITEM) {
+        if(h!=WINDOW||!n->window.w) return 0;
+        h=word(p,a+4);item=word(p,a+2);
+    } else if(api==W_CHANGEMENU) {
+        id=word(p,a+2);text=a+4;
+        unsigned op=flags&(128|256|512|4096);
+        if(op&&(op&(op-1))) return 0;
+        api=op==128?W_MODIFYMENU:op==256?W_APPENDMENU:op==512?W_DELETEMENU:
+            op==4096?W_REMOVEMENU:W_INSERTMENU;
+        mode=flags&=~op;
+    } else if(api==W_APPENDMENU||api==W_INSERTMENU||api==W_MODIFYMENU) {
+        id=word(p,a+4);mode=word(p,a+6);text=a;
+    }
     if(api==W_GETSYSTEMMENU) {
         if(h!=WINDOW||!n->window.w) return 0;
         n->system_menu=!flags;
@@ -36,12 +193,12 @@ static unsigned menu_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         n->menu=n->menu_created=n->menu_count=n->menu_open=0;n->dirty=1;return 1;
     }
     if(api==W_INSERTMENU||api==W_MODIFYMENU) {
-        unsigned target=word(p,a+8),mode=word(p,a+6),i=0;
+        unsigned target=item,i=0;
         if(parent||(mode&(4|16|256))) return 0;
         while(i<n->menu_count&&target!=((mode&1024)?i:n->item[i].id)) i++;
         if(i==n->menu_count&&(target!=65535||api==W_MODIFYMENU)) return 0;
         char label[32]={0};
-        if(farval(p,a)&&string(p,a,label,32)<0) return 0;
+        if(farval(p,text)&&string(p,text,label,32)<0) return 0;
         if(api==W_INSERTMENU) {
             if(n->menu_count==NE_MENU) return 0;
             for(unsigned j=n->menu_count;j>i;j--) {
@@ -50,19 +207,19 @@ static unsigned menu_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
             }
             n->menu_count++;
         } else if(n->item[i].flags&16) return 0;
-        n->item[i].flags=mode&~1024u;n->item[i].id=word(p,a+4);n->item[i].parent=0;
+        n->item[i].flags=mode&~1024u;n->item[i].id=id;n->item[i].parent=0;
         for(unsigned j=0;j<32;j++) n->item[i].label[j]=label[j];
         n->dirty=1;return 1;
     }
     if(api==W_APPENDMENU) {
-        if(n->menu_count>=NE_MENU||word(p,a+6)&(4|16|256)) return 0;
+        if(n->menu_count>=NE_MENU||mode&(4|16|256)) return 0;
         unsigned i=n->menu_count;
-        n->item[i].flags=word(p,a+6);n->item[i].id=word(p,a+4);n->item[i].parent=parent;
+        n->item[i].flags=mode;n->item[i].id=id;n->item[i].parent=parent;
         n->item[i].label[0]=0;
-        if(farval(p,a)&&string(p,a,n->item[i].label,32)<0) return 0;
+        if(farval(p,text)&&string(p,text,n->item[i].label,32)<0) return 0;
         n->menu_count++;n->dirty=1;return 1;
     }
-    unsigned item=word(p,a+bytes-4),pos=0;
+    unsigned pos=0;
     if(api==W_GETSUBMENU||api==W_GETMENUITEMID) flags=1024;
     for(unsigned i=0;i<n->menu_count;i++) {
         /* A by-command lookup on the root also searches its submenus. */
@@ -74,6 +231,9 @@ static unsigned menu_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         case W_GETSUBMENU:return old&16?0x301+i:0;
         case W_GETMENUITEMID:return n->item[i].id;
         case W_GETMENUSTATE:return old;
+        case W_HILITEMENUITEM:
+            n->item[i].flags=(old&~128u)|(flags&128);
+            n->dirty=1;return 1;
         case W_CHECKMENUITEM:case W_ENABLEMENUITEM:{
             unsigned mask=api==W_CHECKMENUITEM?8:3;
             n->item[i].flags=(old&~mask)|(flags&mask);n->dirty=1;
@@ -117,12 +277,32 @@ static void release_text(PC *p) {
 static unsigned clipboard_call(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;
     unsigned h=word(p,a);
+    /* Each context has a local HWND namespace. Notify the other
+       context through its queue, never by reusing its window handle. */
+    if(api==W_GETCLIPBOARDVIEWER) return n->viewer;
+    if(api==W_SETCLIPBOARDVIEWER) {
+        if(!h||!valid_window(n,h)||n->viewer) return 0;
+        n->viewer=h;post(p,h,0x308,0,0,0);return 0;
+    }
+    if(api==W_CHANGECLIPBOARDCHAIN) {
+        if(!n->viewer||word(p,a+2)!=n->viewer||h) return 0;
+        n->viewer=0;return 1;
+    }
     if(api==W_OPENCLIPBOARD) {
+        if(p->peer&&p->peer->ne.opened) return 0;
         if(n->opened||(h&&!valid_window(n,h))) return 0;
         n->opened=1;n->opener=h;return 1;
     }
     if(api==W_CLOSECLIPBOARD) {
-        release_text(p);h=n->opened;n->opened=n->opener=0;return h;
+        release_text(p);h=n->opened;n->opened=n->opener=0;
+        if(h&&n->clip_changed) {
+            n->clip_changed=0;
+            for(PC *q=p;q;q=q==p?p->peer:0) {
+                if(q!=p) q->ne.format=q->ne.clip_handle=q->ne.clip_owner=0;
+                if(q->ne.viewer) post(q,q->ne.viewer,0x308,0,0,0);
+            }
+        }
+        return h;
     }
     if(api==W_GETOPENCLIPBOARDWINDOW) return n->opener;
     if(api==W_GETCLIPBOARDOWNER) return n->clip_owner;
@@ -131,7 +311,7 @@ static unsigned clipboard_call(PC *p,unsigned api,unsigned a) {
     if(!n->opened) return 0;
     if(api==W_EMPTYCLIPBOARD) {
         release_text(p);if(n->edit.clip) n->edit.clip[0]=0;
-        n->format=n->clip_handle=0;n->clip_owner=n->opener;return 1;
+        n->clip_changed=1;n->format=n->clip_handle=0;n->clip_owner=n->opener;return 1;
     }
     if(api==W_SETCLIPBOARDDATA) {
         unsigned type=word(p,a+2);
@@ -145,7 +325,7 @@ static unsigned clipboard_call(PC *p,unsigned api,unsigned a) {
             if(len==bytes) return 0;
             memcpy(n->edit.clip,p->ram+source,len+1);
         }
-        n->format=type;n->clip_handle=h;return h;
+        n->clip_changed=1;n->format=type;n->clip_handle=h;return h;
     }
     if(api==W_GETCLIPBOARDDATA) {
         if(h==1&&!n->format&&available_format(n)==1) return clipboard_text(p);
@@ -153,10 +333,24 @@ static unsigned clipboard_call(PC *p,unsigned api,unsigned a) {
     }
     return !h?available_format(n):0;
 }
+static int edit_character(PC *p,unsigned child,unsigned key) {
+    NE *n=&p->ne;
+    WControl *c=n->control+child-BUTTON;
+    char *text=window_text(n,child);
+    unsigned len=0;
+    while(len<63&&text[len]) len++;
+    if(key==8&&len) text[len-1]=0;
+    else if(key>=32&&key<256&&len<63) {text[len]=key;text[len+1]=0;}
+    else return 0;
+    n->dirty=1;
+    post(p,c->parent?c->parent:WINDOW,WM_COMMAND,c->id,child,0x300);
+    return 1;
+}
+#include "wdirectory.h"
 static unsigned controls(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;
     unsigned id=word(p,a+(api==W_GETDLGITEMINT?6:api==W_SENDDLGITEMMESSAGE?8:4));
-    unsigned child=control_id(n,id);
+    unsigned child=control_id(n,word(p,a+(api==W_GETDLGITEMINT?8:api==W_SENDDLGITEMMESSAGE?10:6)),id);
     if(!child) return 0;
     char *text=window_text(n,child);
     if(api==W_SETDLGITEMINT) {
@@ -182,7 +376,31 @@ static unsigned controls(PC *p,unsigned api,unsigned a) {
         }
         return ok?(uint16_t)(neg?-x:x):0;
     }
-    switch(word(p,a+6)) {
+    unsigned msg=word(p,a+6),wp=word(p,a+4);
+    WControl *control=n->control+child-BUTTON;
+    if(control->edit==1&&msg==0x102) {edit_character(p,child,wp);return 0;}
+    if(control->edit==6&&msg>=0x400) return directory_message(p,control,msg,wp,farval(p,a));
+    if(control->edit==5) {
+        /* One entry suffices for a single installed face. Reject overflow. */
+        switch(msg) {
+        case 0x403:
+            if(*text||!farval(p,a)) return 65535;
+            if(checked_string(p,a,text,64)<0) return 65535;
+            n->dirty=1;return 0;
+        case 0x406:return !!*text;
+        case 0x407:return control->checked?0:65535;
+        case 0x408:return !wp&&*text?copy_out(p,farval(p,a),text,64):65535;
+        case 0x40a:*text=0;control->checked=0;n->dirty=1;return 0;
+        case 0x40c:case 0x40d:{
+            char name[64];
+            if(!*text||checked_string(p,a,name,sizeof name)<0||compare(name,text)) return 65535;
+            if(msg==0x40d) control->checked=1;
+            return 0;
+        }
+        case 0x40e:control->checked=!wp&&*text;return control->checked?0:65535;
+        }
+    }
+    switch(msg) {
     case 12:n->dirty=1;return string(p,a,text,32)>=0;
     case 13:return copy_out(p,farval(p,a),text,word(p,a+4));
     case 14:{unsigned i=0;while(text[i]) i++;return i;}

@@ -1,11 +1,21 @@
 /* Native services behind the checked Pascal bridge. Offsets in local[]
    are DGROUP-relative so moving DGROUP does not invalidate a handle. */
 #include <stddef.h>
+extern void *memcpy(void *,const void *,size_t);
 extern void *memset(void *,int,size_t);
 static unsigned farval(PC *p,unsigned a) {return word(p,a)+65536u*word(p,a+2);}
 static unsigned pack(unsigned lo16,unsigned hi16) {return (uint16_t)lo16+(hi16<<16);}
 static unsigned mapped(PC *p,unsigned farptr,unsigned len,int write) {
     return ne_map(p,farptr>>16,(uint16_t)farptr,len,write);
+}
+static int checked_string(PC *p,unsigned a,char *dest,unsigned cap) {
+    unsigned src=farval(p,a);
+    for(unsigned i=0;i<cap;i++) {
+        unsigned b=mapped(p,src,i+1,0);
+        if(!b) break;
+        if(!p->ram[b+i]) {memcpy(dest,p->ram+b,i+1);return i;}
+    }
+    return -1;
 }
 static unsigned copy_out(PC *p,unsigned dest,const char *s,unsigned cap) {
     if(!cap) return 0;
@@ -107,7 +117,7 @@ static unsigned heap_op(PC *p,unsigned api,unsigned h,unsigned size,unsigned fla
     if(api==W_LOCALCOMPACT||api==W_GLOBALCOMPACT) return hole(p,local,0,0);
     for(unsigned i=0;i<NE_BLOCKS;i++) {
         NEBlock *x=blocks+i;
-        if(alloc?!x->handle:(h&&x->handle&&(x->handle==h||
+        if(alloc?!x->handle:(h&&(local||x->sel)&&x->handle&&(x->handle==h||
            (api==W_LOCALHANDLE&&x->base==h)||(!local&&x->sel==h)))) {b=x;break;}
     }
     if(!b) {
@@ -121,6 +131,11 @@ static unsigned heap_op(PC *p,unsigned api,unsigned h,unsigned size,unsigned fla
         return api==W_LOCALFREE||api==W_GLOBALFREE?h:0;
     }
     if(alloc||resize) {
+        if(local&&alloc&&!size&&(flags&2)) {
+            unsigned sel=new_selector(n);
+            if(!sel) return 0;
+            b->sel=b->handle=sel;b->flags=flags;return sel;
+        }
         if(local&&resize&&!size&&(flags&2)&&(b->flags&2)&&!b->locks) {
             b->size=b->base=0;return h;
         }
@@ -161,7 +176,7 @@ static unsigned heap_op(PC *p,unsigned api,unsigned h,unsigned size,unsigned fla
         if(b->locks) b->locks--;
         return b->locks;
     case W_LOCALSIZE:case W_GLOBALSIZE:return b->size;
-    case W_LOCALFLAGS:case W_GLOBALFLAGS:return b->locks|(b->flags&0xf00);
+    case W_LOCALFLAGS:case W_GLOBALFLAGS:return b->locks|(b->flags&0xf00)|(!b->size?0x4000:0);
     case W_LOCALHANDLE:return b->handle;
     default:return pack(b->handle,b->sel);
     }
@@ -232,6 +247,69 @@ static unsigned res_call(PC *p,unsigned api,unsigned a) {
     }
     return api==W_FREERESOURCE?h:0;
 }
+/* One private, volatile scratch file. No path can name a host file or
+   modify a FAT entry. Charge data to this task only on creation. */
+enum { TEMP_CAP=16384, TEMP_HANDLE=14 };
+static unsigned temp_name(PC *p,unsigned a) {
+    NE *n=&p->ne;
+    unsigned unique=word(p,a+4),drive=word(p,a+10)&255;
+    if((drive&128)&&(drive&127)!='B') return 0;
+    if(!unique&&*n->temp.path) return 0;
+    char name[16]="B:\\~";
+    unsigned i=4;
+    for(;i<7;i++) {
+        unsigned b=mapped(p,farval(p,a+6),i-3,0);
+        if(!b) return 0;
+        unsigned c=p->ram[b+i-4];
+        if(!c) break;
+        if(c<33||c=='.'||c=='/'||c=='\\'||c==':') return 0;
+        name[i]=c;
+    }
+    unsigned id=unique?unique:(n->temp.sequence%65535u)+1;
+    for(int j=12;j>=0;j-=4) name[i++]="0123456789ABCDEF"[(id>>j)&15];
+    memcpy(name+i,".TMP",5);
+    unsigned out=mapped(p,farval(p,a),i+5,1);
+    if(!out) return 0;
+    if(!unique) {
+        if(!n->temp.base) n->temp.base=pc_reserve_stage(p,TEMP_CAP);
+        if(!n->temp.base) return 0;
+        memcpy(n->temp.path,name,sizeof name);
+        n->temp.sequence=id;n->temp.size=0;
+    }
+    memcpy(p->ram+out,name,i+5);return id;
+}
+static unsigned temp_open(NE *n,unsigned mode) {
+    if(mode&0x4000) return TEMP_HANDLE;
+    if(n->temp.mode||(mode&3)==3) return 65535;
+    if(mode&0x200) {*n->temp.path=0;return 1;}
+    if(mode&0x1000) {n->temp.size=0;mode=2;}
+    n->temp.pos=0;n->temp.mode=(mode&3)+1;return TEMP_HANDLE;
+}
+static unsigned temp_io(PC *p,unsigned api,unsigned a,unsigned size,int huge) {
+    NE *n=&p->ne;
+    unsigned pos=n->temp.pos,len=n->temp.size,err=huge||api==W__LLSEEK?~0u:65535;
+    if(!n->temp.mode) return err;
+    if(api==W__LCLOSE) {n->temp.mode=0;return 0;}
+    if(api==W__LLSEEK) {
+        unsigned base=size==1?pos:size==2?len:0;
+        int32_t delta=(int32_t)farval(p,a+2);
+        if(size>2||delta<-(int32_t)base||delta>(int32_t)(TEMP_CAP-base)) return err;
+        return n->temp.pos=base+delta;
+    }
+    int write=api==W__LWRITE||api==W__HWRITE;
+    if(n->temp.mode==(write?1:2)) return err;
+    if(!write&&size>(pos<len?len-pos:0)) size=pos<len?len-pos:0;
+    if(size>TEMP_CAP-pos) return err;
+    unsigned b=mapped(p,farval(p,a+(huge?4:2)),size,!write);
+    if(size&&!b) return err;
+    uint8_t *data=p->ram+n->temp.base;
+    if(write) {
+        if(pos>len) memset(data+len,0,pos-len);
+        if(!size||pos+size>len) n->temp.size=pos+size;
+        move_bytes(data+pos,p->ram+b,size);
+    } else move_bytes(p->ram+b,data+pos,size);
+    n->temp.pos+=size;return size;
+}
 /* OpenFile shares the DOS handle table. Destructive operations are
    limited to fresh exchange files through pc_create_output. */
 static unsigned open_file16(PC *p,unsigned a) {
@@ -255,7 +333,10 @@ static unsigned open_file16(PC *p,unsigned a) {
         p->ram[of]=136;p->ram[of+1]=0;
         for(unsigned i=0;i<=len;i++) p->ram[of+8+i]=path[i];
         if(mode&0x100) handle=0; /* parse only */
-        else if(mode&0x200) err=5;
+        else if(*p->ne.temp.path&&!compare(path,p->ne.temp.path)) {
+            handle=temp_open(&p->ne,mode);
+            if(handle==65535) err=5;
+        } else if(mode&0x200) err=5;
         else if(mode&0x1000) {
             err=pc_create_output(p,path);
             if(!err) handle=13;
@@ -279,7 +360,9 @@ static unsigned open_file16(PC *p,unsigned a) {
 static unsigned file_call(PC *p,unsigned api,unsigned a) {
     if(api==W__LCREAT) {
         char path[64];
-        if(word(p,a)||string(p,a+2,path,sizeof path)<1||pc_create_output(p,path)) return 65535;
+        if(word(p,a)||checked_string(p,a+2,path,sizeof path)<1) return 65535;
+        if(!compare(path,p->ne.temp.path)) return temp_open(&p->ne,0x1000);
+        if(pc_create_output(p,path)) return 65535;
         return 13;
     }
     unsigned capacity=p->out_bitmap?65536:sizeof p->output_file;
@@ -301,6 +384,8 @@ static unsigned file_call(PC *p,unsigned api,unsigned a) {
     }
     int huge=api==W__HREAD||api==W__HWRITE;
     unsigned size=huge?farval(p,a):word(p,a);
+    if(api!=W__LOPEN&&word(p,a+(api==W__LCLOSE?0:huge?8:6))==TEMP_HANDLE)
+        return temp_io(p,api,a,size,huge);
     if(api==W__LWRITE||api==W__HWRITE) {
         if(word(p,a+(huge?8:6))!=13||!p->out_name[0]) return huge?~0u:65535;
         unsigned src=ptr(p,a+(huge?4:2),size,0);
@@ -317,7 +402,9 @@ static unsigned file_call(PC *p,unsigned api,unsigned a) {
     if(api==W__LOPEN) {
         unsigned nhandles=p->ne.handles;
         char path[128];
-        if((word(p,a)&3)||string(p,a+2,path,sizeof path)<1) return 65535;
+        if(checked_string(p,a+2,path,sizeof path)<1) return 65535;
+        if(!compare(path,p->ne.temp.path)) return temp_open(&p->ne,word(p,a)&3);
+        if(word(p,a)&3) return 65535;
         for(unsigned i=0;i<(nhandles? nhandles-5:8);i++) if(!p->files[i].vol)
             return pc_open(p,p->files+i,path)?65535:5+i;
         return 65535;
@@ -338,7 +425,7 @@ static unsigned file_call(PC *p,unsigned api,unsigned a) {
     unsigned d=ptr(p,a+2,count,1);
     return d?(uint16_t)read_file(f,p->ram+d,count):65535;
 }
-static const char *const libs[]={"KERNEL","USER","GDI","KEYBOARD","TOOLHELP","COMMDLG","SHELL"};
+static const char *const libs[]={"KERNEL","USER","GDI","KEYBOARD","TOOLHELP","COMMDLG","SHELL","MMSYSTEM"};
 _Static_assert(sizeof libs/sizeof *libs==sizeof ((NE *)0)->lib_refs/sizeof(uint16_t),"module reference counts");
 static unsigned module_call(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;
@@ -368,7 +455,7 @@ static unsigned module_call(PC *p,unsigned api,unsigned a) {
             if(named&&string(p,a,name,sizeof name)<1) return 0;
             for(unsigned i=0;i<dll->used;i++) {
                 if(named?!compare(name,dll->entry[i].name):word(p,a)==dll->entry[i].ordinal)
-                    return pack(dll->entry[i].ip,dll->sel);
+                    return pack(dll->entry[i].ip,dll->entry[i].cs);
             }
             return 0;
         }
@@ -388,7 +475,7 @@ static unsigned module_call(PC *p,unsigned api,unsigned a) {
         if(named&&string(p,a,name,sizeof name)<1) return 0;
         for(unsigned i=0;i<NE_APIS;i++) {
             const NEImport *e=ne_imports+i;
-            if(!compare(libs[j],e->dll)&&(named?!compare(name,e->name):word(p,a)==e->ordinal)) {
+            if(!compare(libs[j],import_dll(e))&&(named?!compare(name,import_name(e)):word(p,a)==e->ordinal)) {
                 ne_bind(&n->imports,i);return pack(i,NE_GATE);
             }
         }

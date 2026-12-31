@@ -36,6 +36,19 @@ The Quadra tests use 4 and 68 MiB. The SE/30 trials use 4 and 128 MiB. Optional 
 
 For paired 68030 comparisons run `python -I -B scripts/bench_rows.py` for packed rows. Add `--glyph` for text or `--bits` for unaligned transfers. Compare optimized C with the corresponding assembly on the same machine, using identical workloads. Keep application timing separate from the primitive benchmark.
 
+## Win16 probes
+
+After setup, run `Win68K.cmd test-win16-host` with Python, Open Watcom, Visual Studio C++, CMake and the Windows SDK available. Supply the four local/m7 files listed under Full regression first. The host test builds the probes required by the machine tests. For the machine tests, build the default images and supply MAME and SE/30 firmware. For example, run the following from the repository root.
+
+```powershell
+python -I -B tests/conformance/machine.py --case Q000
+python -I -B tests/conformance/machine.py --case Q007
+```
+
+These runs exercise Win68K at 4 and 128 MiB. Comparing against Windows 3.1 requires separately captured matching reference data and `--reference`. Keep reference installations, executables and captures private. Q002 still has differences in the font inventory. The Q003 cancellation comparison excludes a casing difference. A passing comparison covers the asserted fields only.
+
+For additional paired measurements, use `python -I -B scripts/bench_rows.py --ddb` for bitmap conversion or `--lookup` for API lookup.
+
 ## Interpreting the results
 
-The inventory in out/m82/wine-ledger.csv includes 1,425 numbered Wine entries across KERNEL, USER and GDI. Alpha11 recorded 535 bindings, including 486 with partial behavior evidence and 49 diagnostic entries. No API is certified complete. Auxiliary services and declarations without signature evidence require separate tests. A matching import or successful launch alone cannot establish behavior.
+The inventory in out/m82/wine-ledger.csv includes 1,425 numbered Wine entries across KERNEL, USER and GDI. Alpha12 recorded 561 bindings, including 519 with partial behavior evidence and 42 diagnostic entries. Of the partial entries, 468 have host evidence only and 51 have target evidence. The remaining 864 slots are unbound. No API is certified complete. Auxiliary services are counted separately. A matching import or successful launch alone cannot establish behavior.

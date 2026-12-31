@@ -140,6 +140,22 @@ def media(files):
 
 
 def machine(folder, ram, files, script, boot=None, quadra=None):
+    # Some Windows MAME builds crash in device teardown or floppy I/O.
+    # Never reuse an exchange disk, accept a crashed run or retry a guest failure.
+    for attempt in range(3):
+        try:
+            return machine_attempt(folder, ram, files, script, boot, quadra)
+        except subprocess.CalledProcessError as exc:
+            log = (folder/"log.txt").read_text(errors="replace")
+            if (attempt == 2 or (exc.returncode & 0xffffffff) not in (0xc0000005,0xc0000374)
+                    or "FAIL" in log):
+                raise
+            evidence = folder.with_name(folder.name+f"-mame-crash-{attempt+1}")
+            folder.rename(evidence)
+            print(f"MAME host exit 0x{exc.returncode&0xffffffff:08x}. Preserved",evidence,"and retrying on fresh media",flush=True)
+
+
+def machine_attempt(folder, ram, files, script, boot=None, quadra=None):
     folder.mkdir()
     print(folder, flush=True)
     disk = media({"CLICK.EXE": (ROOT / "out/win16/click.exe").read_bytes(), **files})
@@ -183,10 +199,12 @@ def exchange_snapshot():
     """Read only the guest's RAM exchange sectors, using this build's symbols."""
     address=symbol_address
     return """
+    local seen={}
     local f=assert(io.open("exchange.dsk","wb"))
     for lba=22528,25407 do
         local slot=mem:read_u16(%d+2*lba)
-        assert(slot<=960)
+        assert(slot<=960 and not seen[slot],"invalid RAM exchange mapping")
+        if slot~=0 then seen[slot]=true end
         if slot==0 then f:write(string.rep(string.char(0),512))
         else
             local base=%d+(slot-1)*512
@@ -278,7 +296,8 @@ def full_volume():
 def panel_report(folder, group, ram, inventory):
     """Record only fields valid after entry, and catch regressions before teardown."""
     required={"CLOCK.EXE","WINVER.EXE","NOTEPAD.EXE","WINMINE.EXE","SOL.EXE",
-              "CALC.EXE","SOUNDREC.EXE","MPLAYER.EXE"}
+              "CALC.EXE","SOUNDREC.EXE","MPLAYER.EXE","CHARMAP.EXE","CALENDAR.EXE",
+              "CLIPBRD.EXE","SYSEDIT.EXE","PIFEDIT.EXE","TASKMAN.EXE","REGEDIT.EXE","WINTUTOR.EXE","CONTROL.EXE"}
     found={}
     released={}
     for row in (folder/"log.txt").read_text(errors="replace").splitlines():
@@ -317,7 +336,8 @@ def main():
     parser.add_argument("--boot", type=Path, help="Desktop image in an isolated build, alongside matching kernel.elf")
     parser.add_argument("--quadra-roms", type=Path, help="Local MAME ROM directory for the Quadra 700 test")
     parser.add_argument("--ram", choices=["4M", "68M", "128M"], action="append")
-    parser.add_argument("--case", choices=["clock", "desktop", "notepad", "errors", "winmine", "sol", "calc", "pbrush", "soundrec", "effects", "handover", "mplayer", "panel", "tasks"], action="append")
+    parser.add_argument("--recorder-dll",type=Path,help="Owner-supplied companion for the separate Recorder case")
+    parser.add_argument("--case", choices=["clock", "desktop", "notepad", "errors", "winmine", "sol", "calc", "pbrush", "soundrec", "effects", "handover", "mplayer", "panel", "tasks", "charmap", "calendar", "utilities", "pifedit", "documents", "recorder"], action="append")
     parser.add_argument("--group",type=int,choices=range(4),action="append",help="Panel disk number")
     args = parser.parse_args()
     if args.boot:
@@ -357,7 +377,7 @@ def main():
             machine(dest/("quadra-"+ram),ram,group,script,quadra=args.quadra_roms.resolve())
             continue
         for case in args.case or ["clock","desktop","notepad","errors","winmine","sol","calc",
-                                  "pbrush","mplayer","soundrec","effects","handover","tasks","panel"]:
+                                  "pbrush","mplayer","soundrec","effects","handover","tasks","charmap","calendar","panel"]:
             if case=="panel":
                 # Balance initial loading cost across disposable boots.
                 ranked=sorted(files,key=lambda name:len(files[name]),reverse=True)
@@ -427,6 +447,22 @@ def main():
                     name=case.upper()+".EXE"
                     group = {name: files[name], "TONE.WAV": wave_fixture(),
                              "BAD.WAV": wave_fixture()[:36]}
+                elif case=="recorder":
+                    path=args.recorder_dll or LOCAL/"panel/RECORDER.DLL"
+                    require(path.is_file() and path.name.upper()=="RECORDER.DLL","Supply the original RECORDER.DLL")
+                    dll=path.read_bytes()
+                    require(dll[:2]==b"MZ" and len(dll)<1474560,"Invalid DLL")
+                    print("Recorder companion SHA256",digest(dll),flush=True)
+                    group={"RECORDER.EXE":files["RECORDER.EXE"],"RECORDER.DLL":dll}
+                elif case=="documents":
+                    group={k:files[k] for k in ("SYSEDIT.EXE","CLIPBRD.EXE")}
+                elif case=="utilities":
+                    group={k:files[k] for k in ("TASKMAN.EXE","REGEDIT.EXE")}
+                elif case in ("charmap","calendar","pifedit"):
+                    name=case.upper()+".EXE"
+                    group={name:files[name]}
+                    if case=="charmap":
+                        script=script.replace("CLIPBOARD_ADDRESS",str(symbol_address("clipboard")))
                 elif case == "calc":
                     group = {"CALC.EXE": files["CALC.EXE"]}
                 elif case == "sol":

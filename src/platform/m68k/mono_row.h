@@ -6,6 +6,18 @@
 #endif
 static inline void mono_row(uint8_t *dst,const uint8_t *src,unsigned bytes) {
 #if WIN68K_ROW_MODE == 2
+#if defined(WIN68K_ROW_BENCH) && WIN68K_ROW_UNROLL
+    /* P004 candidate. Four consecutive transfers per DBRA. No extra
+       clobbers or overread, including when the tail is empty. */
+    unsigned blocks=bytes>>4;
+    if(blocks) {
+        blocks--;
+        __asm__ volatile("1: move.l (%1)+,(%0)+\n\tmove.l (%1)+,(%0)+\n\t"
+                         "move.l (%1)+,(%0)+\n\tmove.l (%1)+,(%0)+\n\tdbra %2,1b"
+            : "+a"(dst),"+a"(src),"+d"(blocks) : : "memory","cc");
+        bytes&=15;
+    }
+#endif
     unsigned count=bytes>>2;
     if(count) {
         count--;

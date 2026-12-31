@@ -36,7 +36,7 @@ def read_specs(root):
     return specs
 
 
-def read_gates():
+def read_imports():
     source = (ROOT / "src/x86/win16.c").read_text(encoding="utf-8")
     table = re.search(r"ne_imports\[NE_APIS\]\s*=\s*\{(.*?)\};", source, re.S)
     if not table:
@@ -44,6 +44,11 @@ def read_gates():
     rows = re.findall(r'\{\s*"(\w+)"\s*,\s*"(\w+)"\s*,\s*(\d+)\s*,\s*(\d+)\s*\}', table[1])
     if not rows or len(rows) != table[1].count("{"):
         raise ValueError("Unrecognized Win68K gate")
+    return rows
+
+
+def read_gates():
+    rows = read_imports()
     gates = {(m, int(o)): (name, int(size)) for m, name, o, size in rows if m in MODULES}
     if len(gates) != sum(m in MODULES for m, *_ in rows) or set(m for m, _ in gates) != set(MODULES):
         raise ValueError("Duplicate ordinal or missing core module")

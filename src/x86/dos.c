@@ -39,7 +39,23 @@ int pc_open(PC *p,File *f,const char *path) {
     }
     return 3;
 }
+/* A previous instance is an opaque peer handle, never a selector in
+   the caller. The two resident PCs may use identical selector numbers. */
+void pc_pair(PC *p,PC *first) {
+    if(!first||p==first||p->peer||first->peer||p->stop||first->stop||
+       !first->ne.active||!p->ne.active) return;
+    p->peer=first;first->peer=p;
+    p->ne.tasks=first->ne.tasks=2;
+    if(p->image_volume&&p->image_volume==first->image_volume&&p->image_id==first->image_id&&
+       p->image_size==first->image_size&&!compare(p->ne.path,first->ne.path))
+        p->previous=0xf000+first->ne.task;
+}
 void pc_close(PC *p) {
+    if(p->peer) {
+        PC *other=p->peer;
+        other->peer=p->peer=0;other->previous=p->previous=0;
+        other->ne.tasks=p->ne.tasks=1;
+    }
     for(int i=0;i<8;i++) close_file(p->files+i);
     close_file(&p->media);
     if(p->wave.playing&&p->wave.stop) p->wave.stop();
@@ -159,6 +175,13 @@ static int alloc_mem(PC *p,unsigned fn) {
 int pc_create_output(PC *p,const char *s) {
     return pc_check_output(p,s,0,1);
 }
+unsigned pc_reserve_stage(PC *p,unsigned size) {
+    unsigned start=p->ne.arena;
+    if(!start||start>p->capacity||size>p->capacity-start) return 0;
+    for(unsigned j=0;j<NE_BLOCKS;j++)
+        if(p->ne.global[j].handle&&p->ne.global[j].base<start+size) return 0;
+    p->ne.arena+=size;return start;
+}
 int pc_check_output(PC *p,const char *s,unsigned size,int create) {
     int d=p->drive;
     if(s[0]&&s[1]==':') {d=upper(s[0])-'A';s+=2;}
@@ -180,11 +203,8 @@ int pc_check_output(PC *p,const char *s,unsigned size,int create) {
     if(bitmap&&!p->bitmap_stage) {
         /* One reusable write buffer per graphics task. Not mapped to a
            guest selector. Only charged when a BMP is actually created. */
-        unsigned start=p->ne.arena,end=start+65536;
-        if(!start||end>p->capacity) return 8;
-        for(unsigned j=0;j<NE_BLOCKS;j++)
-            if(p->ne.global[j].handle&&p->ne.global[j].base<end) return 8;
-        p->bitmap_stage=start;p->ne.arena=end;
+        p->bitmap_stage=pc_reserve_stage(p,65536);
+        if(!p->bitmap_stage) return 8;
     }
     p->out_pos=0;
     for(unsigned j=0;j<i+5;j++) p->out_name[j]=upper(s[j]);

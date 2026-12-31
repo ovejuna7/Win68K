@@ -202,7 +202,7 @@ void ne_menu(NE *n,Surface *s,Box clip) {
     for(unsigned i=0;i<n->menu_count;i++) {
         if(n->item[i].parent&&n->item[i].parent!=n->menu_open) continue;
         Box b=ne_item(n,i);
-        int active=n->menu_open==i+1;
+        int active=n->menu_open==i+1||(n->item[i].flags&128);
         fill(s,clip,b,active?NAVY:WHITE);
         label(s,clip,b.x+4,b.y+4,n->item[i].label,active?WHITE:INK,1);
         if(n->item[i].parent) fill(s,clip,(Box){b.x+b.w-1,b.y,1,b.h},INK);
@@ -233,8 +233,38 @@ int ne_special(NE *n,unsigned i,Surface *s,Box clip) {
         }
         return 1;
     }
+    if(c->edit==7) {fill(s,clip,b,SHADOW);return 1;}
+    if(c->edit==6) {
+        WDirectory *d=directory_rows(n,c);
+        fill(s,clip,b,INK);
+        fill(s,clip,(Box){b.x+1,b.y+1,b.w-2,b.h-2},WHITE);
+        if(d) for(unsigned j=d->top;j<d->count;j++) {
+            int y=b.y+2+(j-d->top)*13;
+            if(y+11>=b.y+b.h) break;
+            int sel=c->checked==j+1;
+            if(sel) fill(s,clip,(Box){b.x+1,y,b.w-2,13},NAVY);
+            label(s,clip,b.x+3,y,d->row[j],sel?WHITE:INK,1);
+        }
+        return 1;
+    }
+    if(c->edit==5) {
+        fill(s,clip,b,WHITE);
+        label(s,clip,b.x+2,b.y+3,text,INK,1);
+        label(s,clip,b.x+b.w-10,b.y+3,"v",INK,1);
+        return 1;
+    }
     if(c->edit==4) {
         Box area=control_client(c);
+        if((c->bars&MDI_FRAME)&&c->parent>=2&&c->parent-2u<i) {
+            int active=n->control[c->parent-2].checked==i+2;
+            fill(s,clip,b,INK);
+            if(!area.w||!area.h) return 1;
+            Box title={b.x+2,b.y+2,area.w,15};
+            fill(s,clip,title,active?NAVY:SILVER);
+            label(s,intersect(clip,title),title.x+3,title.y+2,c->text,active?WHITE:INK,1);
+            fill(s,clip,(Box){b.x+2,b.y+18,area.w,area.h},WHITE);
+            return 1;
+        }
         for(int v=0;v<2;v++) if(c->bars&(1<<v)) {
             Box bar=v?(Box){b.x+area.w,b.y,12,area.h}:(Box){b.x,b.y+area.h,area.w,12};
             int span=(v?area.h:area.w)-36;
@@ -298,8 +328,8 @@ Box ne_draw(PC *p,Surface *s) {
     fill(s,screen,(Box){w.x+1,w.y+1,w.w-2,w.h-2},SILVER);
     fill(s,screen,(Box){w.x+3,w.y+3,w.w-6,w.h-6},INK);
     Box title={w.x+4,w.y+4,w.w-8,15};
-    fill(s,screen,title,NAVY);
-    centered(s,screen,(Box){w.x+19,w.y+4,w.w-38,15},n->title,WHITE);
+    fill(s,screen,title,ne_caption_active(n)?NAVY:SHADOW);
+    centered(s,screen,(Box){w.x+19,w.y+4,w.w-38,15},n->title,ne_caption_active(n)?WHITE:INK);
     fill(s,screen,(Box){w.x+4,w.y+4,14,15},SILVER);
     fill(s,screen,(Box){w.x+6,w.y+10,10,3},INK);
     Box client={w.x+4,w.y+20,w.w-8,w.h-24},clip=intersect(screen,client);
@@ -309,7 +339,7 @@ Box ne_draw(PC *p,Surface *s) {
     for(unsigned i=0;i<n->runs;i++)
         label(s,clip,client.x+n->run[i].x,client.y+n->run[i].y,n->run[i].text,INK,1);
     for(unsigned i=0;i<n->children;i++) {
-        if(n->control[i].hidden||ne_special(n,i,s,clip)) continue;
+        if(ne_child_hidden(n,i)||ne_special(n,i,s,clip)) continue;
         Box b=ne_control(n,i);
         const char *text=i?n->control[i].text:n->button;
         if(n->control[i].edit) {

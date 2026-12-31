@@ -67,6 +67,7 @@ try {
     }
     function Test-Desktop {
         Build-GuestMedia
+        Invoke-Checked $py @('-I','-B','tests/conformance/pin.py','before')
         Build-HostPreview
         Invoke-Checked $ctest @('--test-dir','out/host','-C','Release','-V')
     }
@@ -86,6 +87,7 @@ try {
             $artArgs=@('-I','-B','scripts/pm_resources.py')
             if($Action -eq 'build-private') { $artArgs+=@('--private-art',$Artwork) }
             Invoke-Checked $py $artArgs
+            Invoke-Checked $py @('-I','-B','scripts/compact_imports.py')
             Invoke-Checked "$gcc-gcc.exe" @('-m68030','-msoft-float','-ffreestanding','-nostdlib','-ffixed-a5','-O2',
                 '-Wall','-Wextra','-Werror','-Isrc/core','-T','src/sol/module.ld',
                 'src/sol/game.c','src/sol/table.c','src/sol/atlas.S','src/core/gdi.c','src/platform/m68k/memory.c',
@@ -139,8 +141,20 @@ try {
                     $profile='-DWIN68K_BITS_BENCH'
                     $rowFlag='-DWIN68K_ROW_BENCH'
                 }
+                $unroll=[int]($env:WIN68K_ROW_UNROLL -eq '1' -and $profile -eq '-DWIN68K_ROW_BENCH')
+                if ($env:WIN68K_DDB_BENCH -eq '1' -and $source -eq 'x86/win16') {
+                    if ($env:WIN68K_ROW_BENCH -ne '1') {throw 'DDB benchmark needs the row harness'}
+                    $profile='-DWIN68K_ROW_BENCH'
+                    $rowFlag="-DWIN68K_DDB_MODE=$rowMode"
+                    $options+='-DWIN68K_DDB_BENCH'
+                }
+                if ($env:WIN68K_LOOKUP_BENCH -eq '1' -and $source -in @('x86/ne','x86/win16')) {
+                    if ($env:WIN68K_ROW_BENCH -ne '1') {throw 'Lookup benchmark needs the row harness'}
+                    $profile='-DWIN68K_LOOKUP_BENCH'
+                    $rowFlag="-DWIN68K_LOOKUP_MODE=$rowMode"
+                }
                 $obj='out/se30/'+$source.Split('/')[-1]+'-desk.o'
-                Invoke-Checked "$gcc-gcc.exe" @('-m68030','-msoft-float','-ffreestanding','-nostdlib','-ffixed-a5',$opt,$profile,$rowFlag,"-DWIN68K_BITS_MODE=$bitsMode",
+                Invoke-Checked "$gcc-gcc.exe" @('-m68030','-msoft-float','-ffreestanding','-nostdlib','-ffixed-a5',$opt,$profile,$rowFlag,"-DWIN68K_DDB_BENCH_ENABLED=$([int]($env:WIN68K_DDB_BENCH -eq '1'))","-DWIN68K_ROW_UNROLL=$unroll","-DWIN68K_BITS_MODE=$bitsMode",
                     '-Wall','-Wextra','-Werror','-Isrc/core','-Isrc/x86','-Isrc/dos','-Isrc/winfile','-Isrc/progman','-Isrc/apps',
                     '-Iout/se30','-c',"src/$source.c",'-o',$obj)
                 $options+=$obj
@@ -161,6 +175,7 @@ try {
         } elseif ($platform -eq 'se30') {
             Invoke-Checked "$gcc-objcopy.exe" @('-O','binary','-R','.desk',"$stem.elf","$stem.bin")
             Invoke-Checked "$gcc-objcopy.exe" @('-O','binary','-j','.desk',"$stem.elf",'out/se30/desktop.bin')
+            Invoke-Checked $py @('-I','-B','scripts/compact_imports.py','--verify','out/se30')
             Invoke-Checked $py @('-I','scripts/se30_image.py')
             Invoke-Checked $py @('-I','scripts/m4_media.py')
         } else {
@@ -170,7 +185,8 @@ try {
     function Test-Native {
         Require-GuestPrograms
         Build-GuestMedia
-        Invoke-Checked "$gcc-gcc.exe" @('-m68030','-msoft-float','-ffreestanding','-nostdlib','-ffixed-a5','-O3','-DM7_FAST',
+        Invoke-Checked $py @('-I','-B','scripts/compact_imports.py','--native')
+        Invoke-Checked "$gcc-gcc.exe" @('-m68030','-msoft-float','-ffreestanding','-nostdlib','-ffixed-a5','-O3','-DM7_FAST','-Iout/cpu',
             '-Wall','-Wextra','-Werror','-Isrc/core','-Isrc/x86','-Isrc/dos','-T','src/platform/virt/virt.ld',
             'src/platform/virt/entry.S','src/platform/se30/native.S','src/platform/m68k/memory.c','src/dos/fs.c',
             'src/x86/cpu.c','src/x86/dos.c','src/x86/ne.c','src/x86/win16.c','src/x86/bios.c','src/core/gdi.c','tests/native.c','-lgcc','-o','out/cpu/native.elf')
@@ -188,6 +204,7 @@ try {
         Invoke-Checked $py @('-I','scripts/check_ne.py','out/win16/click.exe')
     }
     function Test-Win16Services {
+        Invoke-Checked $py @('-I','-B','tests/conformance/run.py')
         $env:WATCOM="$tool\watcom"
         $env:INCLUDE="$env:WATCOM\h;$env:WATCOM\h\win"
         $env:Path="$env:WATCOM\binnt64;$env:WATCOM\binnt;$oldPath"

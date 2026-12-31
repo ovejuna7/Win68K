@@ -63,8 +63,11 @@ static int valid_window(NE *n,unsigned h) {
 static char *window_text(NE *n,unsigned h) {
     return h==WINDOW?n->title:h==BUTTON?n->button:n->control[h-BUTTON].text;
 }
-static unsigned control_id(NE *n,unsigned id) {
-    for(unsigned i=0;i<n->children;i++) if(n->control[i].id==id) return BUTTON+i;
+static unsigned control_id(NE *n,unsigned parent,unsigned id) {
+    for(unsigned i=0;i<n->children;i++) {
+        WControl *c=n->control+i;
+        if((c->parent?c->parent:WINDOW)==parent&&c->id==id) return BUTTON+i;
+    }
     return 0;
 }
 static unsigned window_data(NE *n,unsigned id,int index,unsigned bytes,int set,unsigned value) {
@@ -76,7 +79,7 @@ static unsigned window_data(NE *n,unsigned id,int index,unsigned bytes,int set,u
         if(set) c->id=(uint16_t)value;
         return old;
     }
-    if(index==-8) return WINDOW;
+    if(index==-8) return c->parent==65535?0:c->parent?c->parent:WINDOW;
     if(index==-6) return n->data;
     if(index==-16) {
         unsigned old=pack(c->style,c->style_hi);
@@ -93,6 +96,8 @@ static unsigned window_data(NE *n,unsigned id,int index,unsigned bytes,int set,u
     }
     return old;
 }
+static unsigned system_colors[]={0xc0c0c0,0x808000,0x800000,0x808080,0xffffff,0xffffff,0,0,0,0xffffff,
+             0xc0c0c0,0xc0c0c0,0x808080,0x800000,0xffffff,0xc0c0c0,0x808080,0x808080,0,0xffffff,0xffffff};
 static unsigned window_call(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;
     unsigned h=word(p,a),v=0;
@@ -109,13 +114,15 @@ static unsigned window_call(PC *p,unsigned api,unsigned a) {
         if(!valid_window(n,h)) return 0;
         Box b=n->window;
         if(h!=WINDOW) {
-            Box c=n->control[h-BUTTON].box;
+            Box c=ne_child_bounds(n,h-BUTTON);
             b=(Box){b.x+4+c.x,b.y+20+(n->menu?16:0)+c.y,c.w,c.h};
         }
         if(api==W_GETWINDOWRECT) return write_rect(p,a,(WRect){b.x,b.y,b.x+b.w,b.y+b.h});
         if(h==WINDOW) {b.x+=4;b.y+=20;b.w-=8;b.h-=24;if(n->menu) {b.y+=16;b.h-=16;}}
         else {
-            Box area=control_client(n->control+h-BUTTON);
+            const WControl *c=n->control+h-BUTTON;
+            Box area=control_client(c);
+            b.x+=area.x-c->box.x;b.y+=area.y-c->box.y;
             b.w=area.w;b.h=area.h;
         }
         if(api==W_GETCLIENTRECT) return write_rect(p,a,(WRect){0,0,b.w,b.h});
@@ -126,13 +133,13 @@ static unsigned window_call(PC *p,unsigned api,unsigned a) {
         return !!v;
     }
     case W_GETWINDOWTEXT:case W_GETCLASSNAME:case W_GETDLGITEMTEXT:{
-        unsigned id=api==W_GETDLGITEMTEXT?control_id(n,word(p,a+6)):word(p,a+6);
+        unsigned id=api==W_GETDLGITEMTEXT?control_id(n,word(p,a+8),word(p,a+6)):word(p,a+6);
         if(!valid_window(n,id)) return 0;
         return copy_out(p,farval(p,a+2),api==W_GETCLASSNAME?(id==WINDOW?n->class_name:
             n->control[id-BUTTON].edit?"EDIT":"BUTTON"):window_text(n,id),h);
     }
     case W_SETWINDOWTEXT:case W_SETDLGITEMTEXT:{
-        unsigned id=api==W_SETDLGITEMTEXT?control_id(n,word(p,a+4)):word(p,a+4);
+        unsigned id=api==W_SETDLGITEMTEXT?control_id(n,word(p,a+6),word(p,a+4)):word(p,a+4);
         if(!valid_window(n,id)) return 0;
         n->dirty=1;
         char *text=window_text(n,id);
@@ -146,23 +153,33 @@ static unsigned window_call(PC *p,unsigned api,unsigned a) {
     case W_GETWINDOWTEXTLENGTH:
         if(valid_window(n,h)) while(window_text(n,h)[v]) v++;
         return v;
-    case W_GETPARENT:return h!=WINDOW&&valid_window(n,h)?WINDOW:0;
-    case W_ISCHILD:return word(p,a+2)==WINDOW&&h!=WINDOW&&valid_window(n,h);
+    case W_GETPARENT:
+        if(h<BUTTON||h>=BUTTON+n->children) return 0;
+        if(n->control[h-BUTTON].parent==65535) return 0;
+        return n->control[h-BUTTON].parent?n->control[h-BUTTON].parent:WINDOW;
+    case W_ISCHILD:
+        while(h>=BUTTON&&h<BUTTON+n->children) {
+            unsigned parent=n->control[h-BUTTON].parent;
+            if(parent>=h) return 0;
+            h=parent?parent:WINDOW;
+            if(h==word(p,a+2)) return 1;
+        }
+        return 0;
     case W_ISWINDOW:return valid_window(n,h);
-    case W_ISWINDOWVISIBLE:return valid_window(n,h)&&n->visible&&(h==WINDOW||!n->control[h-BUTTON].hidden);
+    case W_ISWINDOWVISIBLE:return valid_window(n,h)&&n->visible&&(h==WINDOW||!ne_child_hidden(n,h-BUTTON));
     case W_ENABLEWINDOW:{
         unsigned id=word(p,a+2);
         if(!valid_window(n,id)) return 0;
-        unsigned bit=1u<<id;
-        v=n->disabled&bit;
+        uint64_t bit=1ULL<<id;
+        v=!!(n->disabled&bit);
         if(h) n->disabled&=~bit;else n->disabled|=bit;
         n->dirty=1;return !!v;
     }
     case W_ISWINDOWENABLED:return valid_window(n,h)&&!(n->disabled>>h&1);
-    case W_GETDLGITEM:return control_id(n,h);
+    case W_GETDLGITEM:return control_id(n,word(p,a+2),h);
     case W_GETDLGCTRLID:return valid_window(n,h)&&h>=BUTTON?n->control[h-BUTTON].id:0;
     case W_CHECKDLGBUTTON:case W_ISDLGBUTTONCHECKED:{
-        unsigned id=control_id(n,word(p,a+2*(api==W_CHECKDLGBUTTON)));
+        unsigned id=control_id(n,word(p,a+2+2*(api==W_CHECKDLGBUTTON)),word(p,a+2*(api==W_CHECKDLGBUTTON)));
         if(!id) return 0;
         if(api==W_ISDLGBUTTONCHECKED) return n->control[id-BUTTON].checked;
         n->control[id-BUTTON].checked=h;n->dirty=1;return 1;
@@ -186,9 +203,7 @@ static unsigned window_call(PC *p,unsigned api,unsigned a) {
         return h<sizeof metrics/sizeof *metrics?metrics[h]:0;
     }
     case W_GETSYSCOLOR:{
-        static const unsigned colors[]={0xc0c0c0,0x808000,0x800000,0x808080,0xffffff,0xffffff,0,0,0,0xffffff,
-             0xc0c0c0,0xc0c0c0,0x808080,0x800000,0xffffff,0xc0c0c0,0x808080,0x808080,0,0xffffff,0xffffff};
-        return h<sizeof colors/sizeof *colors?colors[h]:0;
+        return h<21?system_colors[h]:0;
     }
     case W_SETSCROLLRANGE:case W_GETSCROLLRANGE:case W_SETSCROLLPOS:case W_GETSCROLLPOS:{
         unsigned bar=word(p,a+(api==W_SETSCROLLRANGE?6:api==W_GETSCROLLRANGE?8:api==W_SETSCROLLPOS?4:0));

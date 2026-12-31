@@ -69,7 +69,7 @@ static unsigned object_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         if(type==BITMAP&&farval(p,b+10)) {
             unsigned bits=ptr(p,b+10,obj->bytes,0);
             if(!bits) {*obj=(WObject){0};return 0;}
-            move_bytes(bitmap_data(n,obj->base),p->ram+bits,obj->bytes);
+            ddb_copy(bitmap_data(n,obj->base),p->ram+bits,obj->bytes);
         }
         memcpy(p->attributes[id-0x200],p->ram+b,size);
         return id;
@@ -102,8 +102,8 @@ static unsigned object_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         unsigned size=farval(p,a+4);
         if(size>o->bytes) size=o->bytes;
         b=ptr(p,a,size,api==W_GETBITMAPBITS);if(!b) return 0;
-        if(api==W_GETBITMAPBITS) move_bytes(p->ram+b,bitmap_data(n,o->base),size);
-        else move_bytes(bitmap_data(n,o->base),p->ram+b,size);
+        if(api==W_GETBITMAPBITS) ddb_copy(p->ram+b,bitmap_data(n,o->base),size);
+        else ddb_copy(bitmap_data(n,o->base),p->ram+b,size);
         return size;
     }
     case W_GETBITMAPDIMENSION:case W_GETBITMAPDIMENSIONEX:case W_SETBITMAPDIMENSION:case W_SETBITMAPDIMENSIONEX:{
@@ -166,6 +166,25 @@ static unsigned object_call(PC *p,unsigned api,unsigned a,unsigned bytes) {
         if(!o) return 0;
         o->box=d->clip;
         return n->clip_snapshot;
+    case W_FRAMERGN:{
+        o=object(n,word(p,a+6));
+        unsigned brush=word(p,a+4);
+        int x=(int16_t)word(p,a+2),y=(int16_t)v;
+        if(!o||o->type!=REGION||obj_type(n,brush)!=BRUSH||x<=0||y<=0) return 0;
+        Box r=o->box;
+        unsigned old=d->brush;
+        d->brush=brush;
+        int ok;
+        if(2*x>=r.w||2*y>=r.h) ok=blit(n,d,r,0,(Box){0},0xf0);
+        else {
+            Box sides[]={{r.x,r.y,r.w,y},{r.x,r.y+r.h-y,r.w,y},
+                         {r.x,r.y+y,x,r.h-2*y},{r.x+r.w-x,r.y+y,x,r.h-2*y}};
+            ok=1;
+            for(unsigned i=0;i<4;i++) ok&=blit(n,d,sides[i],0,(Box){0},0xf0);
+        }
+        d->brush=old;
+        return ok;
+    }
     case W_SELECTCLIPRGN:case W_FILLRGN:case W_INVERTRGN:case W_PAINTRGN:{
         if(api==W_SELECTCLIPRGN&&!v) {d->clip=device(n,d);return 2;}
         o=object(n,word(p,a+bytes-4));
@@ -396,6 +415,22 @@ static unsigned dib_call(PC *p,unsigned api,unsigned a) {
     }
     int init=1;
     if(api==W_LOADBITMAP) {
+        if(!word(p,a+4)) {
+            /* Original 16x16 MSB-first system arrows, up/down/right/left. */
+            unsigned id=farval(p,a),dir;
+            if(id>=32762&&id<=32765) dir=32765-id;
+            else if(id>=32750&&id<=32753) dir=32753-id;
+            else return 0;
+            unsigned handle=create_object(n,(WObject){.type=BITMAP,.box={0,0,16,16}});
+            if(!handle) return 0;
+            uint8_t *bits=bitmap_data(n,object(n,handle)->base);
+            for(unsigned row=0;row<6;row++) for(unsigned i=7-row;i<=8+row;i++) {
+                unsigned axis=(dir==0||dir==3)?row+5:10-row;
+                unsigned x=dir<2?i:axis,y=dir<2?axis:i;
+                bits[2*y+(x>>3)]|=128>>(x&7);
+            }
+            return handle;
+        }
         unsigned r=find_res(p,2,farval(p,a));
         if(!r||n->res[r-1].size<48) return 0;
         info=header=ne_materialize(p,r-1);size=n->res[r-1].size;

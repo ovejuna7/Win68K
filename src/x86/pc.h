@@ -33,7 +33,7 @@ typedef struct {
     unsigned advance[2],carry_reg,carry_add;
     uint16_t read[4],write[4];
 } CopyLoop;
-typedef struct {
+typedef struct PC {
     uint16_t r[8],s[4],ip,flags,start,psp;
     unsigned steps,stop,code,detail;
     Volume *vol;
@@ -75,6 +75,10 @@ typedef struct {
         struct {uint8_t cga[16384],herc[65536];};
         uint8_t raster[81920];
     };
+    struct PC *peer;
+    Volume *image_volume;
+    unsigned image_id,image_size;
+    uint16_t previous;
 } PC;
 static inline unsigned linear(unsigned seg,unsigned off) {
     return ((seg<<4)+(uint16_t)off)&0xfffff;
@@ -129,10 +133,12 @@ void pc_out(PC *,unsigned,unsigned);
 unsigned pc_in(PC *,unsigned);
 int bios(PC *,unsigned);
 void pc_run(PC *,unsigned);
+unsigned pc_reserve_stage(PC *,unsigned);
 int pc_check_output(PC *,const char *,unsigned,int);
 int pc_create_output(PC *,const char *);
 int pc_open(PC *,File *,const char *);
 int pc_load(PC *,uint8_t *,unsigned,Volume *,int,unsigned,const char *,const char *,unsigned);
+void pc_pair(PC *,PC *);
 void pc_close(PC *);
 void pc_int(PC *,unsigned);
 int executable(const char *);

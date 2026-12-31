@@ -71,6 +71,9 @@ void pc_win_dos(PC *p) {
 static void interrupt(PC *p,unsigned n) {
     if(p->ne.active) {
         if(n==33) pc_win_dos(p);
+        else if(n==0x2f&&p->r[AX]==0x1600) {
+            p->r[AX]=0; /* No enhanced-mode virtual machine manager. */
+        }
         else if(n==0x2f&&p->r[AX]==0x1500) {
             p->r[BX]=p->r[CX]=0; /* no MSCDEX drives */
         }
@@ -233,7 +236,16 @@ static void string_op(PC *p,unsigned op,int seg,int rep) {
         p->ip=p->start;
     }
 }
+/* The software x87 register path otherwise inlines large binary64
+   helpers repeatedly. Keep the instruction loop at the selected level. */
+#if defined(__m68k__) && defined(__GNUC__) && !defined(__clang__) && !defined(WIN68K_FP_SPEED)
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
+#endif
 #include "x87.h"
+#if defined(__m68k__) && defined(__GNUC__) && !defined(__clang__) && !defined(WIN68K_FP_SPEED)
+#pragma GCC pop_options
+#endif
 static unsigned wide_get(PC *p,unsigned a) {
     if(a>=REG) return p->r[a-REG]|(unsigned)p->high[a-REG]<<16;
     return word(p,a)|(unsigned)word(p,a+2)<<16;

@@ -34,7 +34,7 @@ static void focus(int id) {
     ui_reset();
     pm.clickId=-1;
     app.mode=id;
-    for(int j=0;j<2;j++) if(wins[j]) wins[j]->inactive=id!=WIN16+j;
+    for(int j=0;j<2;j++) if(wins[j]) ne_activate(wins[j],id==WIN16+j);
     if(id==PROGMAN) return;
     if(guest_id(id)&&window_for(id)&&window_for(id)->mode==2) window_for(id)->mode=1;
     minimized&=~(1u<<id);
@@ -57,7 +57,13 @@ void task_close(int id) {
     minimized&=~(1u<<id);
     count--;
     for(;i<count;i++) order[i]=order[i+1];
-    if(!count) {ui_reset();pm_return();}
+    if(!count) {
+        /* The empty desktop skips task drawing. Publish the final state
+           here so a completed launch cannot leave a phantom last task. */
+        volatile unsigned *t=(volatile unsigned *)0xf0000;
+        t[70]=count;t[71]=minimized;t[72]=t[73]=t[75]=0;
+        ui_reset();pm_return();
+    }
     else if(app.mode==id) fallback();
 }
 static int pump(int id,int key,int x,int y,int down) {
@@ -126,7 +132,7 @@ static void paint_win16(Surface *s,int id) {
     Box b=win->window;
     if(!win->visible) return;
     ui_frame(b,SILVER);
-    ui_app_title(b,win->title,app.mode==id,0);
+    ui_app_title(b,win->title,ne_caption_active(win),0);
     Box client=BOX(b.x+4,b.y+20,b.w-8,b.h-24);
     ui_frame(BOX(client.x-1,client.y-1,client.w+2,client.h+2),WHITE);
     ui_clip(client);
@@ -136,7 +142,7 @@ static void paint_win16(Surface *s,int id) {
     for(unsigned j=0;j<win->runs;j++)
         ui_text(client.x+win->run[j].x,client.y+win->run[j].y,win->run[j].text,INK,0);
     for(unsigned k=0;k<win->children;k++) {
-        if(win->control[k].hidden) continue;
+        if(ne_child_hidden(win,k)) continue;
         if(ne_special(win,k,s,intersect(client,SCREEN))) continue;
         Box a=ne_control(win,k);
         const char *text=k?win->control[k].text:win->button;

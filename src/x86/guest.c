@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "guest.h"
+#include "../core/command.h"
 #include "pc.h"
 
 extern int quadra_video;
@@ -53,8 +54,8 @@ static void finish(PC *p) {
     else if(p->stop==BAD_API) {
         char *out=append(buf,"Win16 ");
         if(p->ip<NE_APIS) {
-            out=append(out,ne_imports[p->ip].dll);out=append(out,".");
-            out=append(out,ne_imports[p->ip].name);
+            out=append(out,import_dll(ne_imports+p->ip));out=append(out,".");
+            out=append(out,import_name(ne_imports+p->ip));
         } else decimal(out,p->ip);
         console_emit(buf);
     }
@@ -114,6 +115,7 @@ int guest_ready(int slot,unsigned ticks) {
     return !p->waiting;
 }
 void guest_drop(int slot) {
+    if(instances[slot]&&instances[slot]->peer) pc_close(instances[slot]);
     instances[slot]=0;
     if(instances[1-slot]) instances[1-slot]->ne.tasks=1;
     if(slot&&instances[0]&&instances[0]->capacity==COMPACT_RAM) {
@@ -165,7 +167,11 @@ static int load_guest(const char *name,const char *args,int slot) {
     return 1;
 }
 NE *guest_window(const char *path,int slot) {
-    if(path&&!load_guest(path,"",slot)) return 0;
+    if(path) {
+        char name[128];
+        const char *args=command_path(name,path);
+        if(!args||!load_guest(name,args,slot)) return 0;
+    }
     if(!active||active->stop||!active->ne.active) {
         if(active) release(active);
         guest_drop(slot);
@@ -173,7 +179,7 @@ NE *guest_window(const char *path,int slot) {
     }
     instances[slot]=active;
     active->ne.task=1+slot;
-    if(instances[1-slot]) active->ne.tasks=instances[1-slot]->ne.tasks=2;
+    pc_pair(active,instances[1-slot]);
     return &active->ne;
 }
 int guest_waiting(void) {return active->waiting;}
