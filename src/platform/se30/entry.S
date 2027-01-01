@@ -1,3 +1,4 @@
+#include "../../core/se30_layout.h"
 .section .start,"ax"
 .global _start
 _start:
@@ -5,7 +6,7 @@ _start:
     .ascii "W68K"
 enter:
     /* Keep the ROM interrupt handlers, A5 and address mapping intact. */
-    move.l #0x180000,%sp
+    move.l #SE30_GUEST,%sp
     /* HideCursor removes QuickDraw's saved cursor before we own the screen.
        Keep ADB tracking, but only Win68K may draw or restore cursor pixels. */
     .word 0xa852
@@ -15,7 +16,7 @@ enter:
 2:  clr.l (%a0)+
 3:  cmpa.l %a1,%a0
     blo.s 2b
-    move.l 0xf0000,-(%sp)         /* floppy or SCSI bootstrap */
+    move.l SE30_TRACE,-(%sp)         /* floppy or SCSI bootstrap */
     pea 0x172                     /* MBState */
     pea 0x830                     /* Mouse (v,h) */
     pea 0x174                     /* KeyMap */

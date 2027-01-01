@@ -26,7 +26,7 @@ return function(m,get,expect,click,typekeys,screen,check_pointer,wait,abort,trav
         local x,y=pos&65535,pos>>16
         local count=0
         for j=0,341 do for i=0,511 do
-            if pixel(i+64,j+69)~=mem:read_u8(0x110000+j*512+i) then
+            if pixel(i+64,j+69)~=mem:read_u8(get(69)+j*512+i) then
                 assert(i>=x and i<x+16 and j>=y and j<y+16,"cursor residue")
                 count=count+1
             end

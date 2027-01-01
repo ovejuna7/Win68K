@@ -9,3 +9,14 @@ quadra_mmu:
     andi.l #1,%d0
     move.l (%sp)+,%d2
     rts
+
+/* Push dirty data to RAM and invalidate both caches after changing the
+   fixed code slot. Encoded only here, executed solely on detected Q700. */
+.section .deskart,"ax"
+.balign 4
+.global quadra_sync
+quadra_sync:
+    .chip 68040
+    cpusha %bc
+    .chip 68030
+    rts

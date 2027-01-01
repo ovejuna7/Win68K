@@ -5,7 +5,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from build import build,runner,sha
 from media import make,extract,TEXT
 def run(name,cap,actions='',args='',dual=False):
-    disk=make({name+'.EXE':(build/(name+'.exe')).read_bytes(),'IN.TXT':TEXT})
+    extra={'BROKEN.EXE':b'MZ'} if name=='Q009' else {}
+    disk=make({name+'.EXE':(build/(name+'.exe')).read_bytes(),'IN.TXT':TEXT,**extra})
     work=Path(tempfile.mkdtemp(dir=build,prefix=f'{name}-{cap}-'))
     (work/'input.img').write_bytes(disk)
     command=[runner,'input.img']+(['--expanded'] if cap==640 else [])+[name+'.EXE']

@@ -1,7 +1,9 @@
 #include "ui.h"
 #include "guest.h"
+#include "../core/se30_layout.h"
 #include "../core/command.h"
 #include "pc.h"
+#include "../platform/se30/reservations.h"
 
 extern int quadra_video;
 extern void se30_tone(unsigned);
@@ -9,22 +11,22 @@ extern int se30_play(const uint8_t *,unsigned,unsigned);
 extern void se30_silence(void);
 extern volatile unsigned pcm_refills;
 extern unsigned rom_memtop(void),rom_bufptr(void);
-extern void load_cache(unsigned);
+extern int load_cache(unsigned);
 typedef struct { unsigned guard; PC pc; uint8_t ram[RAM]; unsigned end; } Small;
 typedef struct { unsigned guard; PC pc; uint8_t ram[FULL_RAM]; unsigned end; } Large;
-_Static_assert(sizeof(Small)<=0x80000,"guest overlaps kernel BSS");
-_Static_assert(sizeof(Large)<=0xc0000,"guest overlaps ROM reserve");
-static Small *const small=(Small *)0x180000;
-static Large *const large=(Large *)0x400000;
+_Static_assert(sizeof(Small)<=SE30_GLOBALS-SE30_GUEST,"guest overlaps kernel BSS");
+_Static_assert(sizeof(Large)<=SE30_LARGE_END-SE30_EXPANDED,"guest overlaps ROM reserve");
+static Small *const small=(Small *)SE30_GUEST;
+static Large *const large=(Large *)SE30_EXPANDED;
 /* In 4 MiB, a second small image can borrow the unused top half of
    the guarded 512 KiB DOS arena. Expanded machines use both full arenas. */
 typedef struct { unsigned guard; PC pc; uint8_t ram[COMPACT_RAM];unsigned end; } Compact;
-_Static_assert(sizeof(Compact)<=0x40000,"two small guests overlap");
-static Compact *const second=(Compact *)0x1c0000;
+_Static_assert(sizeof(Compact)<=SE30_PEER-SE30_GUEST && sizeof(Compact)<=SE30_GLOBALS-SE30_PEER,"two small guests overlap");
+static Compact *const second=(Compact *)SE30_PEER;
 static PC *instances[2],*active;
 static unsigned *guards[2],*ends[2];
 static unsigned *guard,*end_guard;
-static volatile unsigned *const trace=(volatile unsigned *)0xf0140;
+static volatile unsigned *const trace=(volatile unsigned *)(SE30_TRACE+4*SE30_TRACE_TASK);
 static unsigned hash(const char *s) {
     unsigned h=0;
     while(*s) h=h*33+(uint8_t)*s++;
@@ -33,9 +35,9 @@ static unsigned hash(const char *s) {
 static void release(PC *p) {
     pc_close(p);
     se30_tone(0);
-    volatile uint8_t *stack=(volatile uint8_t *)0x160000;
-    while((uintptr_t)stack<0x17e000&&*stack==0xa5) stack++;
-    trace[23]=0x180000-(uintptr_t)stack;
+    volatile uint8_t *stack=(volatile uint8_t *)SE30_STACK;
+    while((uintptr_t)stack<SE30_STACK_GUARD&&*stack==0xa5) stack++;
+    trace[23]=SE30_GUEST-(uintptr_t)stack;
     if(*guard!=0x12345678||*end_guard!=0x87654321) p->stop=BAD_MEM;
 }
 static void finish(PC *p) {
@@ -76,14 +78,8 @@ static void finish(PC *p) {
     }
     app.mode=DOS;
 }
-typedef struct { unsigned top,limit,capacity,slots; } Memory;
 static Memory memory_plan(void) {
-    unsigned top=rom_memtop(),limit=rom_bufptr();
-    /* Reserve space for the ROM below BufPtr. Never address RAM above
-       the low 8 MiB window, regardless of the installed SIMMs. */
-    int expanded=top>=0x500000 && limit>=0x4f0000;
-    int cache=top>=0x800000 && limit>=0x700000;
-    return (Memory){top,limit,expanded?FULL_RAM:RAM,cache?2880:256};
+    return ram_plan(rom_memtop(),rom_bufptr(),RAM,FULL_RAM);
 }
 void guest_memory(void) {
     Memory m=memory_plan();
@@ -115,26 +111,25 @@ int guest_ready(int slot,unsigned ticks) {
     return !p->waiting;
 }
 void guest_drop(int slot) {
+    if((unsigned)slot>=2) return;
     if(instances[slot]&&instances[slot]->peer) pc_close(instances[slot]);
     instances[slot]=0;
     if(instances[1-slot]) instances[1-slot]->ne.tasks=1;
     if(slot&&instances[0]&&instances[0]->capacity==COMPACT_RAM) {
-        instances[0]->capacity=RAM;
-        /* Reclaim the borrowed bytes only after the old task is dead. */
-        for(unsigned i=COMPACT_RAM;i<RAM;i++) instances[0]->ram[i]=0;
+        if(*guards[0]!=0x12345678||*ends[0]!=0x87654321||!pc_compact(instances[0],0)) {fault(instances[0],BAD_MEM,COMPACT_RAM);return;}
         ends[0]=&small->end;small->end=0x87654321;
     }
 }
-static int load_guest(const char *name,const char *args,int slot) {
+static int load_guest(const char *name,const char *args,int slot,PC *parent) {
     Memory m=memory_plan();
     int expanded=m.capacity==FULL_RAM;
     int compact=!expanded&&(slot||instances[1]);
+    if((unsigned)slot>=2||instances[slot]||!load_cache(m.slots)) return 0;
     if(slot&&!expanded&&instances[0]) {
-        NE *n=&instances[0]->ne;
-        if(n->arena>COMPACT_RAM) return 0;
-        for(unsigned i=0;i<NE_BLOCKS;i++)
-            if(n->global[i].base+n->global[i].size>COMPACT_RAM) return 0;
-        instances[0]->capacity=COMPACT_RAM;
+        if(*guards[0]!=0x12345678||*ends[0]!=0x87654321||!pc_compact(instances[0],1)) {
+            load_cache(0);
+            return 0;
+        }
         ends[0]=&((Compact *)(uintptr_t)small)->end;*ends[0]=0x87654321;
     }
     Compact *tiny=slot?second:(Compact *)(uintptr_t)small;
@@ -145,16 +140,16 @@ static int load_guest(const char *name,const char *args,int slot) {
     guards[slot]=guard;ends[slot]=end_guard;
     m.capacity=compact?COMPACT_RAM:big?FULL_RAM:RAM;
     *guard=0x12345678; *end_guard=0x87654321;
-    for(volatile uint32_t *i=(volatile uint32_t *)0x160000;(uintptr_t)i<0x17e000;i+=4)
+    if(!parent) for(volatile uint32_t *i=(volatile uint32_t *)SE30_STACK;(uintptr_t)i<SE30_STACK_GUARD;i+=4)
         i[0]=i[1]=i[2]=i[3]=0xa5a5a5a5u;
     trace[24]=compact?sizeof *tiny:big?sizeof *large:sizeof *small;
     trace[31]=m.top; trace[32]=m.capacity; trace[33]=m.limit;
-    load_cache(m.slots);
     for(int i=1;i<=22;i++) trace[i]=0;
     for(int i=41;i<=85;i++) trace[i]=0;
     trace[0]++;
-    if(upper(name[0])=='A'&&name[1]==':') mount(app.disks,0);
-    pc_load(p,compact?tiny->ram:big?large->ram:small->ram,m.capacity,app.disks,app.drive,app.depth?app.path[app.depth-1].id:0,name,args,0x1000);
+    if(!parent&&upper(name[0])=='A'&&name[1]==':') mount(app.disks,0);
+    pc_load(p,compact&&slot?tiny->ram:big?large->ram:small->ram,m.capacity,app.disks,
+            parent?parent->drive:app.drive,parent?parent->folder:app.depth?app.path[app.depth-1].id:0,name,args,0x1000);
     if(p->ne.active) {
         p->ne.edit.clip=clipboard;
         p->wave.play=se30_play;p->wave.stop=se30_silence;p->wave.now=audio_ms;
@@ -166,18 +161,22 @@ static int load_guest(const char *name,const char *args,int slot) {
 #endif
     return 1;
 }
-NE *guest_window(const char *path,int slot) {
+NE *guest_window(const char *path,int slot,PC *parent,unsigned show,unsigned *error) {
     if(path) {
         char name[128];
         const char *args=command_path(name,path);
-        if(!args||!load_guest(name,args,slot)) return 0;
+        if(!args) {*error=11;return 0;}
+        if(!load_guest(name,args,slot,parent)) {*error=8;return 0;}
     }
     if(!active||active->stop||!active->ne.active) {
+        *error=active&&active->stop==LOAD_ERROR?active->detail:11;
         if(active) release(active);
         guest_drop(slot);
         return 0;
     }
     instances[slot]=active;
+    active->show=show;
+    active->launch=task_exec;
     active->ne.task=1+slot;
     pc_pair(active,instances[1-slot]);
     return &active->ne;
@@ -191,7 +190,11 @@ void guest_start(const char *name,const char *args) {
         console_emit("Close the Win16 application first.");
         return;
     }
-    load_guest(name,args,0);
+    if(!load_guest(name,args,0,0)) {
+        if(from_files) console_start();
+        console_emit("Guest memory busy.");
+        return;
+    }
     if(from_files&&active->ne.active&&!active->stop&&task_show(WIN16,0)) return;
     if(app.mode!=DOS) console_start();
     app.mode=GUEST;

@@ -135,6 +135,33 @@ def audit(raw):
         check(paints>0 and not failed,'paint or cleanup')
         notes.append(dict(paints=paints))
         normalized=[('V',failed)]
+    elif q==8:
+        require(rows and rows[0][1] in (b'\0',b'\1'),'hook role')
+        role=rows[0][1][0]
+        notes.append(dict(role=role))
+        if role:
+            layout('IKKX')
+            exact(1,b'\x001');exact(2,b'\x004')
+        else:
+            layout('INKBARBARKUKX')
+            exact(1,b'\0\0');exact(2,b'\x000')
+            for i,key in ((3,49),(6,50)):
+                exact(i,struct.pack('>HHH',0,key,1))
+                exact(i+1,struct.pack('>HHH',0,key,1))
+                exact(i+2,struct.pack('>I',int(key==49)))
+            exact(9,b'\x002');exact(10,b'\1\0\1');exact(11,b'\x003')
+        exact(-1,struct.pack('>HHHB',2 if role else 3,0,0,1))
+    elif q==9:
+        require(rows and rows[0][1] in (b'\0\0',b'\1\1'),'launch role/previous instance')
+        role=rows[0][1][0]
+        notes.append(dict(role=role))
+        if role:
+            layout('ITKX');exact(1,b'\1\0\1');exact(2,struct.pack('>HH',51,2))
+        else:
+            layout('IELFKKX');exact(1,struct.pack('>HHH',2,11,11))
+            exact(2,b'\1\0\2');exact(3,b'\0\10')
+            exact(4,struct.pack('>HH',50,2));exact(5,struct.pack('>HH',52,1))
+        exact(-1,b'\0\0\1')
     else:raise ValueError('unknown case')
     return dict(case=f'Q{q:03}',version=f'{ver&255}.{ver>>8:02}',flags=flags,issues=issues,notes=notes,
                 observations=normalized or [(t,b.hex()) for t,b in rows])
@@ -179,7 +206,7 @@ def compare(ref,target):
     if status=='matched' and a['case'] in ('Q004','Q005','Q007'):status='unverified'
     return dict(case=a['case'],status=status,firstRow=diff,referenceIssues=a['issues'],targetIssues=b['issues'],
                 version=rm['version'],targetRAM=tm['ramMiB'],referenceNotes=a['notes'],targetNotes=b['notes'],
-                scope='per-file observations only, additional concurrency or presentation evidence required' if a['case'] in ('Q004','Q005','Q007') else 'observed fields only')
+                scope='per-file observations only, additional concurrency or presentation evidence required' if a['case'] in ('Q004','Q005','Q007','Q008','Q009') else 'observed fields only')
 if __name__=='__main__':
     try:
         if len(sys.argv)==3:result=compare(*map(Path,sys.argv[1:]))

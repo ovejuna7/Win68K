@@ -4,9 +4,31 @@ import json,re,sys,tempfile,subprocess,struct
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from build import build,root,here,sha
+sys.path.insert(0,str(root/'scripts'))
+from se30_layout import L,unpack
 from media import make,extract,TEXT
 from compare import require,audit,compare,measure
 from frames import visible,q007_pair
+
+def task_fields(work):
+    """Target ABI only. The host's PC structure has different pointer widths."""
+    tools=root/'local/tools/gcc/m68k-elf/bin'
+    values=dict(cap='offsetof(PC,capacity)',workspace='offsetof(PC,ne.workspace_size)',
+                frontier='offsetof(PC,ne.arena)',compact='COMPACT_RAM',
+                small='RAM',full='FULL_RAM',pcbytes='sizeof(PC)')
+    source='#include <stddef.h>\n#include "pc.h"\n'+''.join(
+        f'char measure_{name}[1+({expr})];\n' for name,expr in values.items())
+    obj=work/'task.o'
+    subprocess.run([tools/'m68k-elf-gcc.exe','-m68030','-ffreestanding','-msoft-float',
+        '-DM7_FAST','-Isrc/core','-Isrc/x86','-Isrc/dos','-Isrc/winfile','-x','c','-c',
+        '-','-o',obj],input=source,text=True,cwd=root,check=True)
+    dump=subprocess.check_output([tools/'m68k-elf-nm.exe','-S',obj],text=True)
+    fields=dict(guest=L.GUEST,peer=L.PEER,globals=L.GLOBALS,
+                expanded=L.EXPANDED,large_end=L.LARGE_END)
+    for key in values:
+        size,=re.findall(r'^\w+ (\w+) B measure_'+key+r'$',dump,re.M)
+        fields[key]=int(size,16)-1
+    return fields
 
 def layout(out):
     elf=out/'kernel.elf'
@@ -15,8 +37,8 @@ def layout(out):
     symbols=subprocess.check_output([nm,'-S',elf],text=True)
     boot=(out/'Win68K-Desktop.dsk').read_bytes()
     kernel=(out/'kernel.bin').read_bytes()
-    require(before==sha(elf.read_bytes()) and boot[1024:1024+len(kernel)]==kernel and
-            len(boot)==1474560 and boot[126*512:126*512+4]==b'W6R1','inconsistent target input')
+    require(before==sha(elf.read_bytes()) and boot[L.BOOT_BYTES:L.BOOT_BYTES+len(kernel)]==kernel and
+            len(boot)==1474560 and boot[L.MAP*512:L.MAP*512+4]==b'W6R1','inconsistent target input')
     # Match ELF code & initialized data with bytes actually booted.
     b=elf.read_bytes()
     require(b[:6]==b'\x7fELF\x01\x02','ELF32 BE')
@@ -25,17 +47,25 @@ def layout(out):
     matched=0
     for i in range(n):
         typ,p,v,_,length=struct.unpack_from('>5I',b,off+step*i)
-        if typ==1 and length and 0x100000<=v<0x110000:
-            k=v-0x100000
+        if typ==1 and length and L.KERNEL<=v<L.KERNEL+L.TRANSFER:
+            k=v-L.KERNEL
             require(b[p:p+length]==kernel[k:k+length],'ELF mismatch')
             matched+=length
     require(matched>=len(kernel)-32,'insufficient code identity')
-    found={}
-    for name,size in [('blocks',960*512),('index_map',25408*2),('ram_only',4)]:
+    # Refuse to sample RAM through an ELF for a different desktop.
+    disk=unpack(boot)
+    start=(L.HEADER+1)*512
+    addr,finish=map(lambda name:int(re.search(r'^([a-fA-F0-9]+) \w '+name+r'$',symbols,re.M)[1],16),
+                    ('__desk','__desk_end'))
+    desk=(out/'desktop.bin').read_bytes()
+    require(addr==L.DESKTOP and finish==addr+len(desk)<=L.RESERVED and
+            disk[start:start+len(desk)]==desk,'desktop drift')
+    found={'first':L.EXCHANGE,'last':L.SECTORS-1,'slots':L.SLOTS}
+    for name,size in [('blocks',L.SLOTS*512),('index_map',L.SECTORS*2),('ram_only',4),('instances',8)]:
         hits=re.findall(r'^([a-fA-F0-9]+) ([a-fA-F0-9]+) [bB] '+name+'$',symbols,re.M)
         require(len(hits)==1 and int(hits[0][1],16)==size,'unknown layout '+name)
         addr=int(hits[0][0],16)
-        require(0x200000<=addr<=0x300000-size,'address outside BSS')
+        require(L.GLOBALS<=addr<=L.NATIVE-size,'address outside BSS')
         found[name]=addr
     return found,dict(elf=before,boot=sha(boot),kernel=sha(kernel),driver=sha((root/'tests/m4.lua').read_bytes()))
 ACTIONS={
@@ -43,15 +73,17 @@ ACTIONS={
  'Q003':['cancel open','type B:\\IN.TXT enter','enter','cancel save','type B:\\OUT.TXT enter','enter'],
  'Q004':['start W','wait report A','start B','wait report B','close A'],
  'Q005':['start A','start B','wait both timers','space A','wait A exit','space B','wait timer repaint B exit'],
- 'Q006':['ten heap cycles'],'Q007':['wait paint','capture client','space']}
+ 'Q006':['ten heap cycles'],'Q007':['wait paint','capture client','space'],
+ 'Q008':['start A','start B','1 B','123 A','wait A exit','4 B'],
+ 'Q009':['start parent','wait for child','2 parent','3 child','wait child exit','4 parent']}
 
 def observations(folder,case):
     image=(folder/'exchange.img').read_bytes()
     result=[]
-    for role in range(2 if case in ('Q004','Q005') else 1):
+    for role in range(2 if case in ('Q004','Q005','Q008','Q009') else 1):
         report=audit(extract(image,case+('B' if role else '')+'.TXT'))
         require(report['case']==case and not report['issues'],str(report['issues']))
-        if case in ('Q004','Q005'):
+        if case in ('Q004','Q005','Q008','Q009'):
             key='instance' if case=='Q004' else 'role'
             require(report['notes'][0][key]==role,'wrong instance')
         result.append(report)
@@ -85,7 +117,7 @@ def assess(w,case,reports,ref):
                     return dict(zip(('points','type')+fields,values),face=buf[22:].hex())
                 left,right=selected(original),selected(actual)
                 result['fontDifferences'].append({k:[v,right[k]] for k,v in left.items() if v!=right[k]})
-        if case in ('Q004','Q005'):
+        if case in ('Q004','Q005','Q008','Q009'):
             require(all(a['observations']==b['observations'] for a,b in zip(baseline,reports)),'instance divergence')
             result['bothReports']='matched'
     if case=='Q007':
@@ -126,7 +158,8 @@ def run(case,ram,out,ref=None):
         disk=(ref/'input.img').read_bytes()
         require(sha(disk)==meta['input'] and sha(actions)==meta['actionHash'],'reference input')
     else:
-        disk=make({case+'.EXE':exe,'IN.TXT':TEXT})
+        extra={'BROKEN.EXE':b'MZ'} if case=='Q009' else {}
+        disk=make({case+'.EXE':exe,'IN.TXT':TEXT,**extra})
     require(extract(disk,case+'.EXE')==exe,'different probe')
     w=Path(tempfile.mkdtemp(prefix=case+'-'+str(ram)+'M-',dir=build))
     print(w,flush=True)
@@ -135,6 +168,7 @@ def run(case,ram,out,ref=None):
     shutil.copyfile(out/'Win68K-Desktop.dsk',w/'boot.dsk')
     for name in ('boot.dsk','input.dsk'):(w/name).chmod(0o444)
     (w/'phase.txt').write_bytes(b'm7\n')
+    if case in ('Q004','Q005','Q008','Q009'):addresses.update(task_fields(w))
     (w/'layout.lua').write_text('return {name="'+case+'",'+','.join(f'{k}=0x{v:x}' for k,v in addresses.items())+'}\n')
     shutil.copyfile(here/'capture.lua',w/'m7.lua')
     cmd=[str(root/'local/tools/mame/mame.exe'),'macse30','-noreadconfig','-numprocessors','2',

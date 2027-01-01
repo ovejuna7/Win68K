@@ -27,7 +27,18 @@ local function typekeys(s)
     for i=1,#s do
         local n=get(16)
         m.natkeyboard:post(s:sub(i,i))
-        wait(16,n+1)
+        -- On Quadra a DOS launch can finish between 50 ms samples.
+        -- Catch Return at its actual acknowledgement. Keep the exact
+        -- action count, timeout and settle period, including on failure.
+        if m.screens[":dafb:screen"] and s:byte(i)==13 then
+            for j=1,22500 do
+                if get(16)~=n then break end
+                emu.wait(.001)
+            end
+            expect(16,n+1)
+        else
+            wait(16,n+1)
+        end
         emu.wait(0.16)
     end
 end
@@ -64,14 +75,14 @@ local function check_pointer(hidden)
             local px,c=x+col-1,line:sub(col,col)
             if px<512 and py<342 and (c=="B" or c=="W") then
                 local offset=py*64+px//8
-                local b=overlay[offset] or mem:read_u8(0x110000+offset)
+                local b=overlay[offset] or mem:read_u8(get(69)+offset)
                 local mask=128>>(px%8)
                 overlay[offset]=c=="B" and (b|mask) or (b & ~mask)
             end
         end
     end
     for i=0,21887 do
-        local expected=overlay[i] or mem:read_u8(0x110000+i)
+        local expected=overlay[i] or mem:read_u8(get(69)+i)
         if mem:read_u8(video+i)~=expected then
             error(string.format("cursor damage at byte %d, row %d (pointer %d,%d)",i%64,i//64,x,y))
         end
@@ -370,7 +381,21 @@ local function apps()
         assert(get(68)>0,"no RAM disk")
         click(465,101);expect(19,2)
         click(131,291);click(131,291)
+        -- Inspect the entire resident desktop and its unused tail.
+        local function desktop()
+            local base,limit=get(76),get(77)
+            assert(base>0 and limit>base and limit-base<=512*1024)
+            local bytes={}
+            for p=base,limit-4,4 do bytes[#bytes+1]=string.pack(">I4",mem:read_u32(p)) end
+            return table.concat(bytes)
+        end
+        local before=desktop()
         launch(133,155,5);typekeys(" ");expect(31,3);shot("floppysol")
+        assert(before==desktop(),"native load corrupted desktop")
+        typekeys("gx");wait(9,4)
+        launch(133,155,5);typekeys(" ");expect(31,3)
+        typekeys("gx");wait(9,4)
+        assert(before==desktop(),"native relaunch corrupted desktop")
         print("PASS floppy-only Program Manager, File Manager, Calculator, Notepad and Solitaire")
     end
 end

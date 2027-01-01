@@ -5,11 +5,13 @@ from pathlib import Path
 import sys
 OUT=Path(__file__).resolve().parents[1]/"out/se30"
 sys.path.insert(0, str(OUT.parents[1]/'local/tools/python'))
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from se30_layout import L,desktop_size,require,sparse_count
 from machfs import Volume, File, Folder
 from macresources import Resource, make_file
 
 def fat(sectors):
-    wide=sectors==16384
+    wide=sectors==L.HFS-L.SYSTEM
     spc=2 if wide or sectors==1440 else 1
     nf=32 if wide else 3 if sectors==1440 else 9
     roots=512 if wide else 112 if sectors==1440 else 224
@@ -18,7 +20,7 @@ def fat(sectors):
     label=b'WIN68K     ' if wide else b'DOS DEMO   '
     struct.pack_into('<3s8sHBHBHHBHHHIIBBBI11s8s',buf,0,b'\xeb\x3c\x90',b'WIN68K  ',512,
         spc,1,2,roots,sectors,media,nf,9 if sectors==1440 else 18,2,
-        2048 if wide else 0,0,128 if wide else 0,0,41,0x574b0000+sectors,label,
+        L.SYSTEM if wide else 0,0,128 if wide else 0,0,41,0x574b0000+sectors,label,
         b'FAT16   ' if wide else b'FAT12   ')
     buf[510:512]=b'\x55\xaa'
     table=bytearray(nf*512)
@@ -74,7 +76,9 @@ def fat(sectors):
                 for i in range(count): link(start+i,start+i+1 if i+1<count else 65535)
                 entry(addr(48)+32*(2+slot+bank*7),name if not bank else 'PM%d.BAK'%slot,
                       start,count*size,34)
-        put(addr(48)+512,'SOL.68K',88,(OUT/'SOL.68K').read_bytes())
+        native=(OUT/'SOL.68K').read_bytes()
+        require(0<len(native)<=L.NATIVE_FILE,'native file extent')
+        put(addr(48)+512,'SOL.68K',88,native)
         # SOL.68K uses even clusters from 88. Keep the Win16 probe on odd ones.
         click=(OUT.parent/'win16/click.exe').read_bytes()
         if hashlib.sha256(click).hexdigest()!='2c1a65218a9e5ecd326da309de001716b958361b2b8849bd6bbaf1487d101db1':
@@ -98,59 +102,63 @@ def hfs():
     g.type,g.creator=b'TEXT',b'ttxt'
     g.data=b'MACINTOSH LETTER\r'
     v['Letters','MAIL.TXT']=g
-    return v.write(size=4096*512,bootable=False,desktopdb=False)
+    return v.write(size=(L.EXCHANGE-L.HFS)*512,bootable=False,desktopdb=False)
 
 def hard(payload,hfs_image):
     if len(hfs_image)%512 or hfs_image[1024:1026]!=b'BD':
         raise ValueError('Expected a raw HFS volume')
-    scratch=18432+len(hfs_image)//512
-    count=scratch+2880
+    require(len(hfs_image)==(L.EXCHANGE-L.HFS)*512,'unexpected HFS size')
+    scratch=L.EXCHANGE
+    count=L.SECTORS
     disk=bytearray(count*512)
     def part(i,start,n,name,kind):
         struct.pack_into('>2s2xIII32s32sIII',disk,i*512,b'PM',5,start,n,name,kind,0,n,0x37)
     part(1,1,63,b'Apple',b'Apple_partition_map')
-    part(2,64,1984,b'Win68K',b'Apple_Driver')
-    part(3,2048,16384,b'DOS68K',b'DOS_FAT_16')
-    part(4,18432,scratch-18432,b'Macintosh',b'Apple_HFS')
-    part(5,scratch,2880,b'Exchange',b'DOS_FAT_12')
+    part(2,L.DRIVER,L.SYSTEM-L.DRIVER,b'Win68K',b'Apple_Driver')
+    part(3,L.SYSTEM,L.HFS-L.SYSTEM,b'DOS68K',b'DOS_FAT_16')
+    part(4,L.HFS,scratch-L.HFS,b'Macintosh',b'Apple_HFS')
+    part(5,scratch,L.FLOPPY,b'Exchange',b'DOS_FAT_12')
     code=(OUT/'hdboot.bin').read_bytes()+payload
-    assert len(code)==125*512
-    struct.pack_into('>2sHI8xHIHH',disk,0,b'ER',512,count,1,64,len(code)//512,1)
-    disk[32768:32768+len(code)]=code
-    disk[256*512:320*512]=(OUT/'pm.bin').read_bytes()
+    require(len(payload)==L.TRANSFER and len(code)==L.TRANSFER+512,'driver length')
+    struct.pack_into('>2sHI8xHIHH',disk,0,b'ER',512,count,1,L.DRIVER,len(code)//512,1)
+    disk[L.DRIVER*512:L.DRIVER*512+len(code)]=code
+    art=(OUT/'pm.bin').read_bytes()
+    require(len(art)==(L.HEADER-L.ART)*512,'program manager resource extent')
+    disk[L.ART*512:L.HEADER*512]=art
     desktop=(OUT/'desktop.bin').read_bytes()
-    assert 0<len(desktop)<=0x40000 and len(desktop)%512==0
+    desktop_size(len(desktop))
     checksum=0
     for c in desktop: checksum=(checksum*33+c)&0xffffffff
-    struct.pack_into('>4sII',disk,320*512,b'DSK1',len(desktop),checksum)
-    disk[321*512:321*512+len(desktop)]=desktop
-    disk[2048*512:18432*512]=fat(16384)
-    disk[18432*512:scratch*512]=hfs_image
-    disk[scratch*512:]=fat(2880)
+    struct.pack_into('>4sII',disk,L.HEADER*512,b'DSK1',len(desktop),checksum)
+    disk[(L.HEADER+1)*512:(L.HEADER+1)*512+len(desktop)]=desktop
+    disk[L.SYSTEM*512:L.HFS*512]=fat(L.HFS-L.SYSTEM)
+    disk[L.HFS*512:scratch*512]=hfs_image
+    disk[scratch*512:]=fat(L.FLOPPY)
     return disk
 
 if __name__=='__main__':
     disk=(OUT/'Win68K-SE30.dsk').read_bytes()
-    hd=hard(disk[1024:1024+63488],hfs())
+    hd=hard(disk[L.BOOT_BYTES:L.MAP*512],hfs())
     (OUT/'Win68K.hd').write_bytes(hd)
     # Keep only populated sectors. The kernel is already in the floppy boot
     # payload, so omit its duplicate Apple_Driver bootstrap from the RAM disk.
     image=bytearray(disk)
-    assert image[:1024].count(b'W68A')==1
-    image[:1024]=image[:1024].replace(b'W68A',b'W68F')
-    sectors=[i for i in range(len(hd)//512) if not 64<=i<189 and any(hd[512*i:512*(i+1)])]
-    assert len(sectors)<=960 and len(hd)==25408*512
+    require(len(image)==L.FLOPPY*512 and image[:L.BOOT_BYTES].count(b'W68A')==1,'bad boot image')
+    image[:L.BOOT_BYTES]=image[:L.BOOT_BYTES].replace(b'W68A',b'W68F')
+    sectors=[i for i in range(len(hd)//512) if not L.DRIVER<=i<L.DRIVER+1+L.TRANSFER//512 and any(hd[512*i:512*(i+1)])]
+    sparse_count(len(sectors))
+    require(len(hd)==L.SECTORS*512,'disk size')
     body=b''.join(hd[512*i:512*(i+1)] for i in sectors)
     checksum=0
     for c in body: checksum=(checksum*33+c)&0xffffffff
-    struct.pack_into('>4sII%dH'%len(sectors),image,126*512,b'W6R1',len(sectors),checksum,*sectors)
-    image[130*512:130*512+len(body)]=body
-    assert len(image)==1474560
+    struct.pack_into('>4sII%dH'%len(sectors),image,L.MAP*512,b'W6R1',len(sectors),checksum,*sectors)
+    image[L.BODY*512:L.BODY*512+len(body)]=body
+    require(len(image)==L.FLOPPY*512,'oversized floppy')
     (OUT/'Win68K-Desktop.dsk').write_bytes(image)
     external=(OUT/'external.bin').read_bytes()
-    assert len(external)==1024 and b'W68G' in external
-    (OUT/'Win68K-External.dsk').write_bytes(external+image[1024:])
-    print('Single desktop floppy:',130+len(sectors),'sectors used,',960-len(sectors),'spare RAM sectors')
+    require(len(external)==L.BOOT_BYTES and b'W68G' in external,'bad external floppy')
+    (OUT/'Win68K-External.dsk').write_bytes(external+image[L.BOOT_BYTES:])
+    print('Single desktop floppy:',L.BODY+len(sectors),'sectors used,',L.SLOTS-len(sectors),'spare RAM sectors')
     for name,n in [('DOS1440',2880),('DOS720',1440)]:
         (OUT/(name+'.dsk')).write_bytes(fat(n))
     print('Built dedicated SCSI boot disk with FAT16 and HFS, plus 1.44 MB and 720 KB FAT12 media')

@@ -94,7 +94,11 @@ if __name__=='__main__':
     # Generate a build-specific size and corruption check for the native module.
     out=Path(__file__).resolve().parents[1]/'out/se30'
     image=(out/'SOL.68K').read_bytes() if '--enabled' in sys.argv else b''
-    if len(image)>131072: raise ValueError('Solitaire exceeds module area')
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    from se30_layout import L,native_extent,sections
+    if len(image)>L.NATIVE_FILE: raise ValueError('Solitaire exceeds file limit')
+    resident=native_extent(out) if image else 0
+    immutable=sections(out/'sol.elf',L.NATIVE)['.text'][1]-L.NATIVE if image else 0
     total=0
     for b in image: total=(total*33+b)&0xffffffff
-    (out/'sol_image.h').write_text('#define SOL_BYTES %du\n#define SOL_SUM %du\n'%(len(image),total))
+    (out/'sol_image.h').write_text('#define SOL_BYTES %du\n#define SOL_SUM %du\n#define SOL_RESIDENT %du\n#define SOL_IMMUTABLE %du\n'%(len(image),total,resident,immutable))

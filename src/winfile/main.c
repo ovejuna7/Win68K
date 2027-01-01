@@ -1,3 +1,4 @@
+#include "../core/se30_layout.h"
 /* Native SE/30 layout for the first WinFile port. No Win32 dependencies. */
 #include "ui.h"
 #include "guest.h"
@@ -399,6 +400,6 @@ void paint_files(Surface *s,Box dirty) {
         }
         ui_rect(1,309,510,1,INK);ui_text(12,317,"First page. Press any key or click to return.",INK,1);
     } else paint_browser();
-    volatile unsigned *state=(volatile unsigned *)0xf0000;
+    volatile unsigned *state=(volatile unsigned *)SE30_TRACE;
     state[60]=popup;state[61]=modal;
 }

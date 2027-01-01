@@ -59,7 +59,7 @@ return function(m,get,expect,click,typekeys,screen,check_pointer,wait,abort,trav
     run("hello.com",1,0)
     expect(82,5);expect(86,0x6e1ba43f)
     local top=m.devices[":maincpu"].spaces["program"]:read_u32(0x108)
-    local expanded=top>=0x500000
+    local expanded=top>=get(79)
     run("memory.com",1,expanded and 64 or 38)
     expect(111,top);expect(112,(expanded and 640 or 384)*1024)
     expect(114,top>=0x800000 and 2880 or 256)
@@ -110,7 +110,7 @@ return function(m,get,expect,click,typekeys,screen,check_pointer,wait,abort,trav
         print("clock",get(88),get(89),"scan",get(90),"head",get(92),"frames",get(100),"bytes",get(101),"draw",get(102))
         shot(label)
         print("hashes",label,string.format("scene=%08x cga=%08x hgc=%08x",
-            digest(0x110000,21888),digest(get(108),16384),digest(get(109),65536)))
+            digest(get(69),21888),digest(get(108),16384),digest(get(109),65536)))
     end
     for i=1,1200 do
         if get(82)>101000 or get(81)~=0 then break end

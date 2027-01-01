@@ -28,7 +28,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,seconds)
     local function sample()
         local sum=0
         for y=73,163 do
-            for x=5,20 do sum=(sum*33+mem:read_u8(0x110000+64*y+x))&0xffffffff end
+            for x=5,20 do sum=(sum*33+mem:read_u8(get(69)+64*y+x))&0xffffffff end
         end
         return sum
     end

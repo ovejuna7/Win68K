@@ -42,11 +42,12 @@ static unsigned create_object(NE *n,WObject obj) {
             unsigned used=start-RESIDENT_RASTER+obj.bytes;
             if(used>n->spill_bytes) {
                 unsigned base=n->spill_bytes?n->spill:n->arena;
-                if(!n->workspace||base+n->spill_bytes!=n->arena||base>n->workspace_size||
-                   used>n->workspace_size-base) return 0;
+                unsigned end;
+                if(!n->workspace||base>n->arena||n->spill_bytes!=n->arena-base||
+                   !arena_end(base,used,1,n->workspace_size,&end)) return 0;
                 for(unsigned j=0;j<NE_BLOCKS;j++)
-                    if(n->global[j].handle&&n->global[j].base<base+used) return 0;
-                n->spill=base;n->spill_bytes=used;n->arena=base+used;
+                    if(n->global[j].handle&&n->global[j].base<end) return 0;
+                n->spill=base;n->spill_bytes=used;n->arena=end;
             }
         }
         obj.base=start;
@@ -310,10 +311,12 @@ static unsigned flood(NE *n,WDC *d,int x,int y,unsigned rgb,unsigned mode) {
     if(mode>1||d==n->dc+1||!visible(b,x,y)||b.w>1024||b.h>1024||
        pixel(n,d,x,y,-1)!=seek||d->brush==0x105||!n->workspace) return 0;
     unsigned stride=(b.w+7)/8,bytes=stride*b.h;
-    unsigned limit=n->workspace_size,top=(n->arena+bytes+3)&~3u;
+    unsigned limit=n->workspace_size;
+    unsigned top;
+    if(!arena_end(n->arena,bytes,4,limit,&top)) return 0;
     for(unsigned i=0;i<NE_BLOCKS;i++)
         if(n->global[i].handle&&n->global[i].base<limit) limit=n->global[i].base;
-    if(top+4>limit) return 0;
+    if(top>limit||limit-top<4) return 0;
     uint8_t *mask=n->workspace+n->arena;
     uint16_t *stack=(uint16_t *)(void *)(n->workspace+top);
     unsigned count=0,slots=(limit-top)/2;

@@ -628,7 +628,8 @@ const NEImport ne_imports[NE_APIS]={
     {"USER","DEFFRAMEPROC",445,12},
     {"USER","DEFMDICHILDPROC",447,10},
     {"USER","TRANSLATEMDISYSACCEL",451,6},
-    {"USER","ENUMWINDOWS",54,8}
+    {"USER","ENUMWINDOWS",54,8},
+    {"KERNEL","WINEXEC",166,6}
 };
 #endif
 _Static_assert((int)NE_APIS<=NE_LIMIT && (int)NE_LIMIT<NE_RETURN,"gate space");
@@ -651,7 +652,7 @@ static int string(PC *p,unsigned a,char *dest,unsigned cap) {
 static int code_address(PC *p,unsigned sel,unsigned ip) {
     for(unsigned i=0;i<p->ne.nseg;i++) {
         NESegment *s=p->ne.seg+i;
-        if(sel==s->sel&&s->code&&ip<s->file) return 1;
+        if(sel==s->sel&&s->code&&ip<s->file) return i+1;
     }
     return 0;
 }
@@ -887,6 +888,31 @@ static int release_dialog(NE *n,unsigned id) {
     if(owner) {n->control[owner-BUTTON].checked=0;mdi_next(n,owner,0,0);}
     return 1;
 }
+/* Two task-owned WH_KEYBOARD callbacks. A live registration is its own
+   opaque token. Never use an argument to DefHookProc as a code address. */
+enum { KEY_HOOK=70, KEY_NEXT };
+static unsigned keyboard_register(unsigned hooks[2],unsigned token,int remove) {
+    if(!token) return 0;
+    if(remove) {
+        if(hooks[0]==token) hooks[0]=hooks[1];
+        else if(hooks[1]!=token) return 0;
+        hooks[1]=0;return 1;
+    }
+    if(hooks[1]||hooks[0]==token) return 0;
+    hooks[1]=hooks[0];hooks[0]=token;return token;
+}
+static void keyboard_callback(PC *p,unsigned fn,unsigned code,unsigned key,unsigned data,unsigned phase) {
+    NE *n=&p->ne;
+    unsigned sp=p->r[SP],seg=code_address(p,fn>>16,(uint16_t)fn);
+    if(!seg||n->depth>=4||sp<n->stack+12) {fault(p,BAD_MEM,sp);return;}
+    unsigned b=ne_address(p,n->data,sp-12,12,1);
+    if(!b) return;
+    n->frame[n->depth++]=(NEFrame){p->s[CS],p->ip,sp,sp,p->s[DS],p->s[ES],fn,fn>>16,phase};
+    unsigned args[]={NE_RETURN,NE_GATE,data,data>>16,key,code};
+    for(unsigned i=0;i<6;i++) putw16(p,b+2*i,args[i]);
+    p->r[SP]=sp-12;p->s[DS]=n->seg[seg-1].owner&&n->dll.data?n->dll.data:n->data;
+    p->s[CS]=fn>>16;p->ip=(uint16_t)fn;n->callbacks++;
+}
 static void gate(PC *p) {
     NE *n=&p->ne;
     unsigned api=p->ip,sp=p->r[SP],a=ne_address(p,n->data,sp,0,1);
@@ -902,6 +928,15 @@ static void gate(PC *p) {
         if(f->sp!=sp) {fault(p,BAD_MEM,sp);return;}
         p->s[CS]=f->cs;p->ip=f->ip;p->r[SP]=f->restore;
         p->s[ES]=f->es;p->s[DS]=f->ds;if(!f->send) {p->r[AX]=f->ax;p->r[DX]=f->dx;}
+        if(f->send==KEY_NEXT) return;
+        if(f->send==KEY_HOOK) {
+            for(unsigned j=0;j<n->used;j++) if(n->priority_post[j]==KEY_PENDING) {
+                if(p->r[AX]||p->r[DX]) remove_event(n,j);
+                else n->priority_post[j]=KEY_PASSED;
+                break;
+            }
+            return; /* Re-enter GetMessage on the original, checked stack. */
+        }
         if(f->send>=CHILD_DESTROY) {
             p->r[AX]=release_dialog(n,f->send-CHILD_DESTROY);p->r[DX]=0;return;
         }
@@ -1089,6 +1124,12 @@ static void gate(PC *p) {
     }
     case W_GETKBCODEPAGE:result=437;break;
     case W_GETNUMTASKS:result=n->tasks?n->tasks:1;break;
+    case W_WINEXEC:{
+        char command[128];
+        result=checked_string(p,a+2,command,sizeof command)<=0?11:
+            !p->launch||p->peer?8:p->launch(p,command,ARG(0));
+        break;
+    }
     case W_GETCURRENTTASK:result=n->task;break;
     case W_ISTASK:result=ARG(0)==n->task||(p->peer&&ARG(0)==p->peer->ne.task);break;
     case W_ISWINOLDAPTASK:
@@ -1213,11 +1254,25 @@ static void gate(PC *p) {
     case W_GETMETAFILEBITS:case W_SETMETAFILEBITS:case W_DELETEMETAFILE:
         result=metafile_handle(p,api,ARG(0));break;
     case W_GETSYSTEMPALETTEUSE:case W_GETSYSTEMPALETTEENTRIES:
-    case W_SETWINDOWSHOOK:case W_GRAYSTRING:case W_SETPARENT:case W_UNHOOKWINDOWSHOOK:
-    case W_DEFHOOKPROC:
+    case W_GRAYSTRING:case W_SETPARENT:
     case W_SETWINDOWSHOOKEX:case W_UNHOOKWINDOWSHOOKEX:case W_CALLNEXTHOOKEX:
     case W_DEFDLGPROC:case W_SYSTEMPARAMETERSINFO:case W_DRAWICON:
         result=0;break;
+    case W_SETWINDOWSHOOK:case W_UNHOOKWINDOWSHOOK:
+        result=ARG(4)==2&&code_address(p,ARG(2),ARG(0))?
+            keyboard_register(n->keyboard_hook,LONGARG(0),api==W_UNHOOKWINDOWSHOOK):0;
+        break;
+    case W_DEFHOOKPROC:{
+        result=0;
+        unsigned b=mapped(p,LONGARG(0),4,0);
+        if(!b||!n->depth||!n->keyboard_hook[1]) break;
+        NEFrame *f=&n->frame[n->depth-1];
+        if(f->send!=KEY_HOOK||pack(f->ax,f->dx)!=n->keyboard_hook[0]||farval(p,b)!=n->keyboard_hook[0]) break;
+        unsigned code=ARG(10),key=ARG(8),data=LONGARG(4);
+        p->r[SP]=sp+4+bytes;p->ip=ret;p->s[CS]=cs;
+        keyboard_callback(p,n->keyboard_hook[1],code,key,data,KEY_NEXT);
+        return;
+    }
     case W_WNETGETCONNECTION:result=1;break;
     case W_MAPVIRTUALKEY:result=virtual_key(ARG(2),ARG(0));break;
     case W_GETKEYNAMETEXT:{
@@ -1812,7 +1867,7 @@ static void gate(PC *p) {
         if(api==W_POSTMESSAGE) {
             unsigned before=n->used;
             result=post(p,receiver,ARG(6),ARG(4),ARG(0),ARG(2));
-            if(n->used>before) n->priority_post[before]=1;
+            if(n->used>before) n->priority_post[before]=POSTED;
         }
         else {msg=ARG(6);wp=ARG(4);l=ARG(0);h=ARG(2);result=0;}
         break;
@@ -1825,6 +1880,14 @@ static void gate(PC *p) {
         if(!n->quit&&j==n->used) {result=0;break;}
         v=ptr(p,a+6+skip,18,1);
         if(!v) goto bad;
+        if(!n->quit&&n->keyboard_hook[0]&&n->event[j]==256&&!n->priority_post[j]&&
+           (!skip||(ARG(0)&1))) {
+            for(unsigned i=0;i<n->used;i++) if(n->priority_post[i]==KEY_PENDING) goto deliver;
+            n->priority_post[j]=KEY_PENDING;
+            keyboard_callback(p,n->keyboard_hook[0],0,n->param[j][1],pack(n->param[j][2],n->param[j][3]),KEY_HOOK);
+            return;
+        }
+deliver:
         putw16(p,v,n->quit?0:n->param[j][0]);putw16(p,v+2,n->quit?WM_QUIT:n->event[j]);
         for(int i=1;i<4;i++) putw16(p,v+2+2*i,n->quit?(i==1?n->exit_code:0):n->param[j][i]);
         n->message_time=n->quit?n->time:n->stamp[j];
@@ -2052,7 +2115,7 @@ static void gate(PC *p) {
     #undef ARG
     if(p->stop) return;
     p->r[SP]=sp+4+bytes;p->ip=ret;p->s[CS]=cs;
-    p->r[AX]=result;p->r[DX]=api==INIT_TASK?1:result>>16;
+    p->r[AX]=result;p->r[DX]=api==INIT_TASK?p->show:result>>16;
     if((api==W_CREATEDIALOGPARAM||api==W_CREATEDIALOG)&&result&&!msg) {init_next(p,0);return;}
     if(msg) {
         int mdi=receiver!=WINDOW&&mdi_owner(n,receiver)&&

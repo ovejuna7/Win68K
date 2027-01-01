@@ -39,6 +39,25 @@ int pc_open(PC *p,File *f,const char *path) {
     }
     return 3;
 }
+/* Only the primary 384 KiB arena may lend its tail to another task.
+   Keep every scratch allocator on the same side of the live end guard. */
+int pc_compact(PC *p,int compact) {
+    NE *n=&p->ne;
+    if(!n->active||n->workspace!=p->ram||n->workspace_size!=p->capacity||
+       (p->capacity!=RAM&&p->capacity!=COMPACT_RAM)) return 0;
+    if(compact) {
+        if(n->arena>COMPACT_RAM) return 0;
+        for(unsigned i=0;i<NE_BLOCKS;i++) {
+            NEBlock *b=n->global+i;
+            if(b->handle&&(b->base>COMPACT_RAM||b->size>COMPACT_RAM-b->base)) return 0;
+        }
+    } else if(p->capacity==COMPACT_RAM) {
+        if(p->peer) return 0;
+        memset(p->ram+COMPACT_RAM,0,RAM-COMPACT_RAM);
+    }
+    n->workspace_size=p->capacity=compact?COMPACT_RAM:RAM;
+    return 1;
+}
 /* A previous instance is an opaque peer handle, never a selector in
    the caller. The two resident PCs may use identical selector numbers. */
 void pc_pair(PC *p,PC *first) {
@@ -51,6 +70,7 @@ void pc_pair(PC *p,PC *first) {
         p->previous=0xf000+first->ne.task;
 }
 void pc_close(PC *p) {
+    p->ne.keyboard_hook[0]=p->ne.keyboard_hook[1]=0;
     if(p->peer) {
         PC *other=p->peer;
         other->peer=p->peer=0;other->previous=p->previous=0;
@@ -122,7 +142,7 @@ int pc_load(PC *p,uint8_t *memory,unsigned capacity,Volume *v,int drive,unsigned
     if(!error) { error=load_image(p,&file,seg); close_file(&file); }
     if(error) {fault(p,LOAD_ERROR,error);return 0;}
     unsigned base=seg*16;
-    p->psp=seg;
+    p->psp=seg;p->show=1;
     if(!p->ne.active) p->s[DS]=p->s[ES]=seg;
     p->flags=0x202; p->dta=base+128;
     putw16(p,base,0x20cd);putw16(p,base+2,p->end);
@@ -176,11 +196,11 @@ int pc_create_output(PC *p,const char *s) {
     return pc_check_output(p,s,0,1);
 }
 unsigned pc_reserve_stage(PC *p,unsigned size) {
-    unsigned start=p->ne.arena;
-    if(!start||start>p->capacity||size>p->capacity-start) return 0;
+    unsigned start=p->ne.arena,end;
+    if(!start||!arena_end(start,size,1,p->capacity,&end)) return 0;
     for(unsigned j=0;j<NE_BLOCKS;j++)
-        if(p->ne.global[j].handle&&p->ne.global[j].base<start+size) return 0;
-    p->ne.arena+=size;return start;
+        if(p->ne.global[j].handle&&p->ne.global[j].base<end) return 0;
+    p->ne.arena=end;return start;
 }
 int pc_check_output(PC *p,const char *s,unsigned size,int create) {
     int d=p->drive;
@@ -329,8 +349,9 @@ static int service(PC *p,unsigned fn) {
         close_file(f);break;
     case 0x3f:{
         if(!f) return 6;
-        if(a>p->capacity-n||n+r[DX]>65536) return 5;
-        int count=read_file(f,p->ram+a,n);
+        uint8_t *dest=guest_buffer(p->ram,p->capacity,a,n,G_WRITE);
+        if(!dest||n+r[DX]>65536) return 5;
+        int count=read_file(f,dest,n);
         if(count<0) return 30;
         r[AX]=count;break;
     }

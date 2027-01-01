@@ -386,14 +386,15 @@ unsigned ne_materialize(PC *p,unsigned i) {
     if(i>=n->nres) return 0;
     struct NEResource *r=n->res+i;
     if(r->base) return r->base;
-    unsigned start=(n->arena+15)&~15u;
-    if(!r->size||!fits(start,r->size,p->capacity)) return 0;
-    unsigned end=(start+r->size+15)&~15u;
+    unsigned start,end;
+    if(!r->size||!arena_end(n->arena,0,16,p->capacity,&start)||
+       !arena_end(start,r->size,16,p->capacity,&end)) return 0;
     for(unsigned j=0;j<NE_BLOCKS;j++)
         if(n->global[j].handle&&n->global[j].base<end) return 0;
     File f;
     if(pc_open(p,&f,n->path)) return 0;
-    int ok=read_at(&f,r->offset,p->ram+start,r->size);
+    uint8_t *dest=guest_buffer(p->ram,p->capacity,start,r->size,G_WRITE);
+    int ok=dest&&read_at(&f,r->offset,dest,r->size);
     close_file(&f);
     if(!ok) return 0;
     n->arena=end;

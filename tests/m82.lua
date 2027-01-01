@@ -3,7 +3,7 @@ return function(m,get,expect,click,typekeys,screen,check_pointer,wait,abort,trav
     local coverage=assert(io.open("gates.txt","w"))
     local function gates(name)
         local base=get(134)
-        assert(base>=0x180000 and base<0x500000 and get(135)<1024)
+        assert(base>=get(78) and base<get(79) and get(135)<1024)
         coverage:write(name)
         for id=0,get(135)-1 do
             if mem:read_u8(base+(id>>3))&(1<<(id&7))~=0 then coverage:write(" ",id) end

@@ -1,3 +1,4 @@
+#include "se30_layout.h"
 ENTRY(_start)
 PHDRS {
     core PT_LOAD FLAGS(5);
@@ -7,22 +8,23 @@ PHDRS {
 SECTIONS {
     /* Loaded by both desktop paths. All zero-initialized objects
        still share the normal kernel BSS and are cleared at startup. */
-    .desk 0x340000 : {
+    .desk SE30_DESKTOP : {
         __desk = .;
         /* Place the guest scheduler in the existing boot transfer's
            unused tail. Keep both independent load limits unchanged. */
         EXCLUDE_FILE (*guest-desk.o) *desk.o(.text* .rodata* .data*)
         *(.deskart)
-        . = ALIGN(512);
+        . = ALIGN(SE30_SECTOR);
         __desk_end = .;
     } :desktop
-    ASSERT(SIZEOF(.desk) <= 0x40000, "desktop extension too large")
-    . = 0x100000;
+    ASSERT(SIZEOF(.desk) > 0 && SIZEOF(.desk) <= SE30_RESERVED - SE30_DESKTOP, "desktop extension too large")
+    . = SE30_KERNEL;
     .text : { *(.start) *(.text*) *(.rodata*) } :core
     .data : { *(.data*) } :writable
-    ASSERT(. <= 0x10f7fc, "kernel exceeds 124 sector transfer size")
-    .bss 0x200000 (NOLOAD) : {
+    __kernel_file_end = .;
+    ASSERT(. <= SE30_KERNEL + SE30_TRANSFER - 4, "kernel exceeds 124 sector transfer size")
+    .bss SE30_GLOBALS (NOLOAD) : {
         __zero = .; *(.bss*) *(COMMON) . = ALIGN(4); __end = .;
     }
-    ASSERT(. <= 0x300000, "globals overlap native application slot")
+    ASSERT(. <= SE30_NATIVE, "globals overlap native application slot")
 }

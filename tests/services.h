@@ -32,7 +32,46 @@ static void emit(const char *suite) {
     }
 }
 #include "../src/core/command.h"
+#include "../src/core/native_image.h"
+static int test_read(void *source,uint8_t *dst,unsigned bytes) {
+    const unsigned count=*(unsigned *)source;
+    if(count>bytes)return -1;
+    for(unsigned i=0;i<count;i++) dst[i]=i+1;
+    return (int)count;
+}
+static void native_install_test(void) {
+    uint32_t words[6];
+    uint8_t *start=(uint8_t *)(words+1);
+    unsigned n=4;
+    uint32_t check=((1*33+2)*33+3)*33+4;
+    memset(words,0xa5,sizeof words);
+    CHECK(!native_install(start,16,4,20,check,test_read,&n));
+    CHECK(!native_install(start,16,17,16,check,test_read,&n));
+    CHECK(!native_install(start+1,16,4,16,check,test_read,&n));
+    CHECK(!native_install(start,16,4,15,check,test_read,&n));
+    CHECK(!native_install(start,16,~0u,16,check,test_read,&n));
+    for(unsigned i=0;i<6;i++)CHECK(words[i]==0xa5a5a5a5u);
+    for(int pass=0;pass<2;pass++) {
+        CHECK(native_install(start,16,4,16,check,test_read,&n));
+        for(unsigned i=0;i<16;i++) CHECK(start[i]==(i<4?i+1:0));
+        n=pass?4:2;
+        CHECK(!native_install(start,16,4,16,check+pass,test_read,&n));
+        for(unsigned i=0;i<16;i++) CHECK(!start[i]);
+        CHECK(words[0]==0xa5a5a5a5u&&words[5]==0xa5a5a5a5u);
+        n=4;
+    }
+    /* Reuse the same slot for a different file length and resident extent.
+       Its last word belongs to neither the file nor zero-fill. */
+    n=7;
+    check=0;
+    for(unsigned i=1;i<=n;i++) check=check*33+i;
+    memset(start,0x5a,16);
+    CHECK(native_install(start,16,n,12,check,test_read,&n));
+    for(unsigned i=0;i<16;i++) CHECK(start[i]==(i<n?i+1:i<12?0:0x5a));
+    CHECK(words[0]==0xa5a5a5a5u&&words[5]==0xa5a5a5a5u);
+}
 static void services(int alt) {
+    native_install_test();
     char token[128];
     const char *tail=command_path(token,"  \"A:\\X.EXE\"  B /save As");
     CHECK(tail&&!strcmp(tail,"B /save As")&&!strcmp(token,"A:\\X.EXE"));
@@ -70,6 +109,31 @@ static void services(int alt) {
     CHECK(CALL(W_GETDRIVETYPE,0)==2&&CALL(W_GETDRIVETYPE,2)==3);
     CHECK(CALL(W_MULDIV,4,3,2)==2&&CALL(W_MULDIV,0,1,2)==32768);
     emit("environment");
+    unsigned cs0=n->seg[0].sel;
+    CHECK(!CALL(W_SETWINDOWSHOOK,0,ds,2)&&!CALL(W_SETWINDOWSHOOK,0,cs0,99));
+    CHECK(!CALL(W_SETWINDOWSHOOK,65535,cs0,2)&&!CALL(W_UNHOOKWINDOWSHOOK,0,cs0,2));
+    CHECK(CALL(W_SETWINDOWSHOOK,0,cs0,2)&&!CALL(W_SETWINDOWSHOOK,0,cs0,2));
+    CHECK(CALL(W_SETWINDOWSHOOK,1,cs0,2)&&!CALL(W_SETWINDOWSHOOK,2,cs0,2));
+    CHECK(!CALL(W_DEFHOOKPROC,65535,ds,1,0,49,0)&&!CALL(W_DEFHOOKPROC,0,ds,1,0,49,0));
+    CHECK(CALL(W_UNHOOKWINDOWSHOOK,0,cs0,2)&&!CALL(W_UNHOOKWINDOWSHOOK,0,cs0,2));
+    CHECK(CALL(W_UNHOOKWINDOWSHOOK,1,cs0,2)&&!n->keyboard_hook[0]&&!n->keyboard_hook[1]);
+    emit("keyboard-hooks");
+    CHECK(CALL(W_WINEXEC,1,65535,ds)==11&&CALL(W_WINEXEC,1,0,0)==11);
+    strcpy((char*)memory+b+80,"MISSING.EXE");
+    CHECK(CALL(W_WINEXEC,1,80,ds)==8&&!p->peer);
+    emit("winexec");
+    {
+        static WControl extended[NE_LARGE_CHILDREN];
+        CHECK(control_limit(n)==NE_CHILDREN);
+        n->control=extended;n->modal=1;
+        n->dialogs[0].children=NE_CHILDREN;
+        CHECK(control_limit(n)==NE_LARGE_CHILDREN);
+        n->dialogs[0].children++;
+        CHECK(control_limit(n)==NE_CHILDREN);
+        n->dialogs[0].children=0;n->modal=2;
+        CHECK(control_limit(n)==NE_CHILDREN);
+        n->control=n->standard;n->modal=0;
+    }
     unsigned room=CALL(W_GLOBALCOMPACT,0,0);
     CHECK(room==RAM-n->arena&&CALL(W_GETFREESPACE,0)==room);
     unsigned g=CALL(W_GLOBALALLOC,64,0,66);
@@ -109,6 +173,32 @@ static void services(int alt) {
     CHECK(count==room/65536);
     while(count) CHECK(!CALL(W_GLOBALFREE,list[--count]));
     CHECK(CALL(W_GLOBALCOMPACT,0,0)==room);
+    /* Exhaust metadata before bytes and fragment the physical ranges.
+       Locked objects and stale selectors must survive opposite free orders. */
+    unsigned smallest=room;
+    for(unsigned cycle=0;cycle<8;cycle++) {
+        for(unsigned j=0;j<NE_BLOCKS;j++) {
+            list[j]=CALL(W_GLOBALALLOC,2048,0,66);
+            CHECK(list[j]&&CALL(W_GLOBALSIZE,list[j])==2048);
+        }
+        CHECK(!CALL(W_GLOBALALLOC,2,0,2));
+        unsigned parity=cycle&1;
+        for(unsigned j=parity;j<NE_BLOCKS;j+=2) {
+            CHECK(!CALL(W_GLOBALFREE,list[j])&&CALL(W_GLOBALFREE,list[j])==list[j]);
+            CHECK(!ne_map(p,list[j],0,2,0));
+        }
+        unsigned hole=CALL(W_GLOBALCOMPACT,0,0);
+        CHECK(hole<=room-2048*(NE_BLOCKS-1));
+        if(hole<smallest) smallest=hole;
+        for(unsigned j=parity;j<NE_BLOCKS;j+=2) {
+            unsigned old=list[j];
+            list[j]=CALL(W_GLOBALALLOC,2048,0,66);
+            CHECK(list[j]&&list[j]!=old&&!ne_map(p,old,0,2,0));
+        }
+        for(unsigned j=0;j<NE_BLOCKS;j++) CHECK(!CALL(W_GLOBALFREE,list[cycle&1?j:NE_BLOCKS-1-j]));
+        CHECK(CALL(W_GLOBALCOMPACT,0,0)==room);
+    }
+    printf("Global arena largest hole before %u fragmented %u recovered %u\n",room,smallest,room);
     CHECK(ZERO(W_LOCALHEAPSIZE)==1024&&ZERO(W_LOCALCOUNTFREE)==1024);
     h=CALL(W_LOCALALLOC,32,66);
     unsigned offset=CALL(W_LOCALLOCK,h);
@@ -275,10 +365,44 @@ static void graphics_test(void) {
     CHECK(CALL(W_GETPIXEL,3,3,m)==0xffffff&&CALL(W_SELECTOBJECT,0x100,m)==solid);
     CHECK(CALL(W_EXTFLOODFILL,1,0,0,7,7,m)&&CALL(W_GETPIXEL,12,12,m)==0xffffff);
     unsigned frontier=pc.ne.arena,capacity=pc.ne.workspace_size;
+    /* Emulate lending the top of a 4 MiB guest to a second task. */
+    NEBlock saved=pc.ne.global[NE_BLOCKS-1];
+    NEBlock *tail=pc.ne.global+NE_BLOCKS-1;
+    tail->handle=1;tail->base=COMPACT_RAM-1;tail->size=2;
+    CHECK(!pc_compact(&pc,1)&&pc.capacity==capacity&&pc.ne.workspace_size==capacity);
+    tail->base=~0u;
+    CHECK(!pc_compact(&pc,1)&&pc.capacity==capacity);
+    *tail=saved;
+    CHECK(capacity==RAM&&pc_compact(&pc,1));
+    CHECK(pc.ne.workspace_size==COMPACT_RAM&&pc.capacity==COMPACT_RAM);
+    pc.ne.arena=COMPACT_RAM-2;
+    memset(pc.ram+COMPACT_RAM,0x5a,64);
+    CHECK(!CALL(W_CREATEBITMAP,0,0,1,1,512,1024));
+    CHECK(!CALL(W_EXTFLOODFILL,1,65535,255,7,7,m));
+    for(unsigned i=0;i<64;i++) CHECK(pc.ram[COMPACT_RAM+i]==0x5a);
+    pc.ne.arena=frontier;
+    CHECK(!pc.peer);
+    pc.peer=&pc;
+    CHECK(!pc_compact(&pc,0)&&pc.capacity==COMPACT_RAM&&pc.ram[COMPACT_RAM]==0x5a);
+    pc.peer=0;
+    CHECK(pc_compact(&pc,0)&&pc.ne.workspace_size==RAM&&pc.capacity==RAM);
+    for(unsigned i=0;i<64;i++) CHECK(!pc.ram[COMPACT_RAM+i]);
+    pc.ne.arena=COMPACT_RAM+1;
+    CHECK(!pc_compact(&pc,1)&&pc.capacity==RAM&&pc.ne.workspace_size==RAM);
+    pc.ne.arena=frontier;
     pc.ne.workspace_size=frontier+2;
+    CHECK(!pc_compact(&pc,1)&&pc.capacity==RAM);
     CHECK(!CALL(W_CREATEBITMAP,0,0,1,1,512,1024)&&pc.ne.arena==frontier);
     CHECK(!CALL(W_EXTFLOODFILL,1,65535,255,7,7,m)&&CALL(W_GETPIXEL,12,12,m)==0xffffff);
     pc.ne.workspace_size=capacity;
+    for(unsigned cycle=0;cycle<8;cycle++) {
+        CHECK(pc_compact(&pc,1)&&pc.ne.arena==frontier);
+        memset(pc.ram+COMPACT_RAM,0x73,32);
+        CHECK(!CALL(W_CREATEBITMAP,0,0,1,1,512,1024)&&pc.ne.arena==frontier);
+        for(unsigned j=0;j<32;j++) CHECK(pc.ram[COMPACT_RAM+j]==0x73);
+        CHECK(pc_compact(&pc,0)&&pc.capacity==capacity&&pc.ne.workspace_size==capacity);
+        for(unsigned j=0;j<32;j++) CHECK(!pc.ram[COMPACT_RAM+j]);
+    }
     unsigned big=CALL(W_CREATEBITMAP,0,0,1,1,512,1024);
     CHECK(big&&pc.ne.arena==frontier+65536&&CALL(W_DELETEOBJECT,big)&&pc.ne.arena==frontier);
     CHECK(CALL(W_SELECTOBJECT,0x111,m)==bm&&CALL(W_DELETEOBJECT,bm)&&!CALL(W_DELETEOBJECT,bm));

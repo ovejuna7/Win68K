@@ -83,13 +83,18 @@ try {
         } elseif ($platform -eq 'se30') {
             New-Item -ItemType Directory -Force -Path out/se30 | Out-Null
             $stem='out/se30/kernel'
+            Invoke-Checked $py @('-I','-B','scripts/se30_layout.py','--check')
+            foreach($ld in @('src/platform/se30/kernel.ld','src/sol/module.ld')) {
+                $name=Split-Path $ld -Leaf
+                Invoke-Checked "$gcc-gcc.exe" @('-E','-P','-x','c','-Isrc/core',$ld,'-o',"out/se30/$name")
+            }
             Build-Win16
             $artArgs=@('-I','-B','scripts/pm_resources.py')
             if($Action -eq 'build-private') { $artArgs+=@('--private-art',$Artwork) }
             Invoke-Checked $py $artArgs
             Invoke-Checked $py @('-I','-B','scripts/compact_imports.py')
             Invoke-Checked "$gcc-gcc.exe" @('-m68030','-msoft-float','-ffreestanding','-nostdlib','-ffixed-a5','-O2',
-                '-Wall','-Wextra','-Werror','-Isrc/core','-T','src/sol/module.ld',
+                '-Wall','-Wextra','-Werror','-Isrc/core','-T','out/se30/module.ld',
                 'src/sol/game.c','src/sol/table.c','src/sol/atlas.S','src/core/gdi.c','src/platform/m68k/memory.c',
                 '-o','out/se30/sol.elf')
             Invoke-Checked "$gcc-objcopy.exe" @('-O','binary','out/se30/sol.elf','out/se30/SOL.68K')
@@ -100,11 +105,11 @@ try {
             Invoke-Checked "$gcc-objcopy.exe" @('-O','binary','out/se30/external.elf','out/se30/external.bin')
             Invoke-Checked "$gcc-gcc.exe" @('-m68030','-nostdlib','-Wl,-Ttext=0','src/platform/se30/hdboot.S','-o','out/se30/hdboot.elf')
             Invoke-Checked "$gcc-objcopy.exe" @('-O','binary','out/se30/hdboot.elf','out/se30/hdboot.bin')
-            $options+=@('-O2','-ffixed-a5','-T','src/platform/se30/kernel.ld','src/platform/se30/entry.S','src/platform/se30/main.c','src/core/display.c','src/platform/quadra700/dafb.c','src/platform/quadra700/mode.S')
+            $options+=@('-O2','-ffixed-a5','-T','out/se30/kernel.ld','src/platform/se30/entry.S','src/platform/se30/main.c','src/core/display.c','src/platform/quadra700/dafb.c','src/platform/quadra700/mode.S')
             $options+=@('-Isrc/x86','-Isrc/dos','-Isrc/winfile','src/platform/se30/drive.c','src/platform/se30/rom_io.S','src/platform/se30/native.S')
             $options+=@('src/winfile/wfdir.c','src/dos/command.c','-Isrc/apps','src/apps/assets.S')
             $options+=@('-Isrc/progman','src/progman/manager.c','src/progman/paint.c','src/progman/profile.c')
-            $options+=@('-Isrc/sol','-Iout/se30','src/platform/se30/sol_load.c')
+            $options+=@('-Isrc/sol','-Iout/se30')
             $rowMode=switch ($env:WIN68K_ROW) {
                 'scalar' {0}
                 'asm' {2}
@@ -126,10 +131,17 @@ try {
                 default {if ($env:WIN68K_BITS) {throw 'WIN68K_BITS must be scalar, c or asm'}; 2}
             }
             $rowFlag="-DWIN68K_ROW_MODE=$rowMode"
-            if ($env:WIN68K_ROW_BENCH -eq '1') {
-                $options+=@('-DWIN68K_ROW_BENCH','-Wl,-Map=out/se30/kernel.map')
+            $options+='-Wl,-Map=out/se30/kernel.map'
+            if ($env:WIN68K_MEMORY_TEST -eq '1') {
+                if(!$Isolated) { throw 'Memory probe requires an isolated image' }
+                $options+='-DWIN68K_MEMORY_TEST'
+                Invoke-Checked "$gcc-gcc.exe" @('-m68030','-msoft-float','-ffreestanding','-nostdlib','-ffixed-a5',
+                    '-Os','-Wall','-Wextra','-Werror','-Isrc/core','-Isrc/sol','-c','tests/module_target.c',
+                    '-o','out/se30/module-test-desk.o')
+                $options+='out/se30/module-test-desk.o'
             }
-            foreach($source in @('x86/cpu','x86/dos','x86/ne','x86/win16','x86/bios','x86/video','platform/se30/sound','x86/guest','dos/fs','winfile/main','apps/ui','apps/calculator','apps/notepad','apps/tasks')) {
+            if ($env:WIN68K_ROW_BENCH -eq '1') { $options+='-DWIN68K_ROW_BENCH' }
+            foreach($source in @('x86/cpu','x86/dos','x86/ne','x86/win16','x86/bios','x86/video','platform/se30/sound','platform/se30/modules','platform/se30/sol_load','x86/guest','dos/fs','winfile/main','apps/ui','apps/calculator','apps/notepad','apps/tasks')) {
                 $opt=if($source -eq 'x86/cpu') { '-O3' } else { '-Os' }
                 $profile=if($env:WIN68K_M7_REFERENCE -eq '1') {'-DM7_REFERENCE'} else {'-DM7_FAST'}
                 if ($env:WIN68K_ROW_BENCH -eq '1' -and $source -eq 'x86/win16') { $profile='-DWIN68K_ROW_BENCH' }
@@ -155,7 +167,7 @@ try {
                 }
                 $obj='out/se30/'+$source.Split('/')[-1]+'-desk.o'
                 Invoke-Checked "$gcc-gcc.exe" @('-m68030','-msoft-float','-ffreestanding','-nostdlib','-ffixed-a5',$opt,$profile,$rowFlag,"-DWIN68K_DDB_BENCH_ENABLED=$([int]($env:WIN68K_DDB_BENCH -eq '1'))","-DWIN68K_ROW_UNROLL=$unroll","-DWIN68K_BITS_MODE=$bitsMode",
-                    '-Wall','-Wextra','-Werror','-Isrc/core','-Isrc/x86','-Isrc/dos','-Isrc/winfile','-Isrc/progman','-Isrc/apps',
+                    '-Wall','-Wextra','-Werror','-Isrc/core','-Isrc/x86','-Isrc/dos','-Isrc/winfile','-Isrc/progman','-Isrc/apps','-Isrc/sol',
                     '-Iout/se30','-c',"src/$source.c",'-o',$obj)
                 $options+=$obj
             }
@@ -175,9 +187,10 @@ try {
         } elseif ($platform -eq 'se30') {
             Invoke-Checked "$gcc-objcopy.exe" @('-O','binary','-R','.desk',"$stem.elf","$stem.bin")
             Invoke-Checked "$gcc-objcopy.exe" @('-O','binary','-j','.desk',"$stem.elf",'out/se30/desktop.bin')
-            Invoke-Checked $py @('-I','-B','scripts/compact_imports.py','--verify','out/se30')
+            Invoke-Checked $py @('-I','-B','scripts/compact_imports.py','--verify','out/se30','--nm',"$gcc-nm.exe")
             Invoke-Checked $py @('-I','scripts/se30_image.py')
-            Invoke-Checked $py @('-I','scripts/m4_media.py')
+            Invoke-Checked $py @('-I','-B','scripts/m4_media.py')
+            Invoke-Checked $py @('-I','-B','scripts/se30_layout.py','--verify')
         } else {
             Invoke-Checked $py @('-I','scripts/check_cpu.py',$qemu)
         }
@@ -474,6 +487,7 @@ try {
             if($Action -in @('test-m89','test-m9')) {
                 Invoke-Checked $py @('-I','-B','tests/ledger.py')
                 Invoke-Checked $py @('-I','-B','tests/independence.py')
+                Invoke-Checked $py @('-I','-B','tests/layout.py')
                 Start-HardDisk 'test-sol-win'
             }
             if($Action -eq 'test-m9') {

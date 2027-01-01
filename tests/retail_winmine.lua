@@ -3,7 +3,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
     local function hash(left,top,right,bottom)
         local sum=0
         for y=top,bottom do for x=left,right do
-            sum=(sum*33+mem:read_u8(0x110000+64*y+x))&0xffffffff
+            sum=(sum*33+mem:read_u8(get(69)+64*y+x))&0xffffffff
         end end
         return sum
     end

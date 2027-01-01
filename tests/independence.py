@@ -7,6 +7,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root/'scripts'))
+from se30_layout import L
 import desktop_art
 import retail_art
 import check_wine16 as wine
@@ -30,15 +31,15 @@ def rejects(function, *args):
 
 
 def unpack(disk):
-    verify(len(disk)==1474560 and disk[126*512:126*512+4]==b'W6R1', 'Boot header')
-    count, checksum=unpack_from('>II',disk,126*512+4)
-    verify(0<count<=960,'Sector count')
-    sectors=unpack_from(f'>{count}H',disk,126*512+12)
-    verify(sorted(set(sectors))==list(sectors) and sectors[-1]<25408,'Sector map')
-    result=bytearray(25408*512)
+    verify(len(disk)==1474560 and disk[L.MAP*512:L.MAP*512+4]==b'W6R1', 'Boot header')
+    count, checksum=unpack_from('>II',disk,L.MAP*512+4)
+    verify(0<count<=L.SLOTS-L.WRITE_RESERVE,'Sector count')
+    sectors=unpack_from(f'>{count}H',disk,L.MAP*512+12)
+    verify(sorted(set(sectors))==list(sectors) and sectors[-1]<L.SECTORS,'Sector map')
+    result=bytearray(L.SECTORS*512)
     total=0
     for i,sector in enumerate(sectors):
-        data=disk[(130+i)*512:(131+i)*512]
+        data=disk[(L.BODY+i)*512:(L.BODY+1+i)*512]
         for b in data:
             total=(total*33+b)&0xffffffff
         result[sector*512:(sector+1)*512]=data
@@ -92,10 +93,10 @@ def test_images():
     verify(desk in (out/'desktop.bin').read_bytes() and cards in (out/'SOL.68K').read_bytes(),
            'Linked artwork differs')
     hd=bytearray((out/'Win68K.hd').read_bytes())
-    hd[64*512:189*512]=bytes(125*512)
-    verify(hd[256*512:320*512]==pm and desk in hd, 'Wrong desktop on disk')
+    hd[L.DRIVER*512:(L.DRIVER+1)*512+L.TRANSFER]=bytes(L.TRANSFER+512)
+    verify(hd[L.ART*512:L.HEADER*512]==pm and desk in hd, 'Wrong desktop on disk')
     sol=(out/'SOL.68K').read_bytes()
-    data=(2048+1+2*32+32)*512
+    data=(L.SYSTEM+1+2*32+32)*512
     verify(all(hd[data+(86+2*i)*1024:data+(86+2*i)*1024+len(sol[j:j+1024])]==sol[j:j+1024]
                for i,j in enumerate(range(0,len(sol),1024))), 'Wrong deck on disk')
     for name in ('Win68K-Desktop.dsk','Win68K-External.dsk'):

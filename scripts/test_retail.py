@@ -9,6 +9,9 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+import sys
+sys.path.insert(0,str(ROOT/'scripts'))
+from se30_layout import L,sparse_count,unpack
 LOCAL = ROOT / "local/retail31"
 OUT = ROOT / "out/retail31"
 TEST = ROOT / "tests"
@@ -201,9 +204,9 @@ def exchange_snapshot():
     return """
     local seen={}
     local f=assert(io.open("exchange.dsk","wb"))
-    for lba=22528,25407 do
+    for lba=%d,%d do
         local slot=mem:read_u16(%d+2*lba)
-        assert(slot<=960 and not seen[slot],"invalid RAM exchange mapping")
+        assert(slot<=%d and not seen[slot],"invalid RAM exchange mapping")
         if slot~=0 then seen[slot]=true end
         if slot==0 then f:write(string.rep(string.char(0),512))
         else
@@ -212,7 +215,13 @@ def exchange_snapshot():
         end
     end
     f:close()
-    """ % (address("index_map"), address("blocks"))
+    local used=0
+    for lba=0,%d do
+        if mem:read_u16(%d+2*lba)~=0 then used=used+1 end
+    end
+    print("RAM disk slots occupied / free",used,%d-used)
+    """ % (L.EXCHANGE,L.SECTORS-1,address("index_map"),L.SLOTS,address("blocks"),
+           L.SECTORS-1,address("index_map"),L.SLOTS)
 
 
 def bitmap_check(path):
@@ -263,25 +272,27 @@ def cold_boot(path):
 
 def exchange_boot(raw):
     image = bytearray(BOOT.read_bytes())
-    offset = 126*512
+    require(len(raw)==L.FLOPPY*512,'exchange length')
+    unpack(image)
+    offset = L.MAP*512
     magic,count,_ = struct.unpack_from(">4sII",image,offset)
-    require(magic==b"W6R1" and count<=960, "boot format")
+    require(magic==b"W6R1" and count<=L.SLOTS, "boot format")
     sectors = {}
     for i,number in enumerate(struct.unpack_from(f">{count}H",image,offset+12)):
-        if number<22528:
-            sectors[number] = image[(130+i)*512:(131+i)*512]
+        if number<L.EXCHANGE:
+            sectors[number] = image[(L.BODY+i)*512:(L.BODY+1+i)*512]
     for i in range(2880):
         data = raw[i*512:(i+1)*512]
         if any(data):
-            sectors[22528+i] = data
-    require(len(sectors)<=960, "sparse capacity")
+            sectors[L.EXCHANGE+i] = data
+    sparse_count(len(sectors),reserve=False)
     body = b"".join(sectors.values())
     check = 0
     for byte in body:
         check = (check*33+byte)&0xffffffff
-    image[offset:130*512] = bytes(2048)
+    image[offset:L.BODY*512] = bytes((L.BODY-L.MAP)*512)
     struct.pack_into(f">4sII{len(sectors)}H",image,offset,b"W6R1",len(sectors),check,*sectors)
-    image[130*512:130*512+len(body)] = body
+    image[L.BODY*512:L.BODY*512+len(body)] = body
     return image
 
 

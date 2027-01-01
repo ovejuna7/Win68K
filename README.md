@@ -1,6 +1,6 @@
 # Win68K for Macintosh SE/30 and Quadra 700
 
-**0.1.0-alpha12 | Source-only prerelease**
+**0.1.0-alpha13 | Source-only prerelease**
 
 Win68K boots a 512 × 342 monochrome desktop on a 68030 Macintosh with 4 MiB of RAM. No System 7 installation or Windows media is needed for the default build. The desktop includes Program Manager, File Manager, a DOS prompt, Calculator, Notepad, Solitaire and two counter demos.
 
@@ -8,13 +8,13 @@ The original Win16 ClickCount program runs in the checked x86 interpreter. Its W
 
 [Wine 10.0](third_party/README.md) is the primary reference for the Win16 interfaces. The host tools check KERNEL, USER and GDI against the bundled Wine specifications. The Macintosh runs Win68K's own 68030 implementations. No Wine installation is required.
 
-## New in alpha12
+## New in alpha13
 
-More Windows 3.1 programs now enter guest code on the emulated SE/30. At both 4 and 128 MiB, 17 of the 28 unmodified executables in the local test panel reached that point, up from eight in alpha11. The nine additions are Calendar, Character Map, Clipboard Viewer, Control Panel, PIF Editor, Registration Editor, System Configuration Editor, Task Manager and Windows Tutorial.
+The SE/30 still boots with 4 MiB. The desktop now has a 320 KiB region and the native application slot has 192 KiB. The build checks both regions, the disk layout and writable space. The default image leaves 186 sparse RAM disk sectors free. A minimum of 72 is reserved at build time for file operations.
 
-Paintbrush and Windows Recorder also reached guest code in separate runs with their companion DLLs. Reaching guest code is a startup measurement. Windows Recorder can open its options, for example, but keyboard recording remains unfinished. Bring your own applications and dependencies for these tests.
+Solitaire now uses a shared native module loader. The loader checks bounds, tracks active references and supports safe replacement in one fixed slot. The 68030 and Quadra 700 use separate cache synchronization paths. The Quadra still interprets x86 code.
 
-Eight original Win16 probes now exercise selected behaviors against Windows 3.1. Native 68030 improvements include bitmap conversion and API lookup. The same disk supports the Quadra 700 in indexed color. Win16 client surfaces remain monochrome. Win32 applications are unsupported.
+Win16 changes include keyboard hooks in the owning task and selected WinExec launches with arguments. On the emulated SE/30, 17 of 28 unmodified Win16 programs in the local test panel entered guest code at both 4 and 128 MiB, unchanged from alpha12. That measures startup only. Global hook behavior, Recorder journal recording and WinHelp remain incomplete. Win32 execution is future work.
 
 ## Build on Windows
 
@@ -43,12 +43,12 @@ The builder prints the new folder under `out/private-…/out/se30`. This keeps t
 
 ## Verification and origins
 
-The development test-m9 run passed with no skipped phases after rerunning Clock and Calendar following host emulator crashes. SE/30 tests used 4 and 128 MiB. Quadra 700 tests used 4 and 68 MiB. Hardware verification of this release is pending.
+The development test-m9 suite passed, including 40 retail SE/30 boots and four Quadra 700 boots. The module replacement tests ran in MAME at 4 and 128 MiB on the SE/30 and 4 and 68 MiB on the Quadra. Some separate emulator tests needed fresh retries after host crashes. Physical hardware verification of this release is pending.
 
 Expected SHA-256 for locally built default images with the tested tools
 
-- Win68K-Desktop.dsk - `54f0334a3e72eb79c3fad53549e795e7c61d3e34b37f19409d01f2de0b8a2432`
-- Win68K-External.dsk - `5bb92f155e1f59f20bfb020c5448ecb39c8d54b64d833137a3c3e871715ef116`
+- Win68K-Desktop.dsk - `f8b674184273bfcd88b58d07b0b70344dbe1a74a87c7abd6b84e940ad9e703ea`
+- Win68K-External.dsk - `bf0a11f5961852c511b79c16bf2b129286a8deff349e32aac6f6816cfdaa80cd`
 
 Run `Win68K.cmd test-desktop` to replay both drive configurations in MAME. The full Win68K.cmd test-m89 also needs the Visual Studio C++ toolchain with CMake and the Windows SDK, QEMU with qemu-system-m68k, the SE/30 firmware and the four external DOS fixture files listed in [tests](docs/TESTS.md).
 

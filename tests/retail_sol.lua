@@ -7,7 +7,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
     local function hash(left,right,top,bottom)
         local sum=0
         for y=top,bottom do for x=left,right do
-            sum=(sum*33+mem:read_u8(0x110000+y*64+x))&0xffffffff
+            sum=(sum*33+mem:read_u8(get(69)+y*64+x))&0xffffffff
         end end
         return sum
     end
@@ -50,7 +50,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
     -- pixels in the rounded lower corners of the destination after Undo.
     local original={}
     for y=141,265 do for x=1,62 do
-        original[64*y+x]=mem:read_u8(0x110000+64*y+x)
+        original[64*y+x]=mem:read_u8(get(69)+64*y+x)
     end end
     local initial,source,dest=tableau()
     drag(45,180,130,190);travel(25,28);snap("reject")
@@ -79,7 +79,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
     click(20,28);click(20,75);idle(true);snap("undo")
     local corners=0
     for i,v in pairs(original) do
-        local delta=v~mem:read_u8(0x110000+i)
+        local delta=v~mem:read_u8(get(69)+i)
         if delta~=0 then
             local x,y=i%64,i//64
             local function edge(px) return x==px//8 and delta==(128>>(px%8)) end

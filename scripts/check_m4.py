@@ -4,6 +4,8 @@ import struct
 import sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'local/tools/python'))
+sys.path.insert(0,str(ROOT/'scripts'))
+from se30_layout import L
 from machfs import Volume
 
 def verify(ok,what):
@@ -113,7 +115,7 @@ def check(folder):
     orig=ROOT/'out/se30'
     hd=(folder/'Win68K.hd').read_bytes()
     before=(orig/'Win68K.hd').read_bytes()
-    c,d,b=2048*512,18432*512,22528*512
+    c,d,b=L.SYSTEM*512,L.HFS*512,L.EXCHANGE*512
     verify(hd[:c]==before[:c] and hd[d:b]==before[d:b],'bootstrap or HFS modified')
     for size in ('720','1440'):
         f='DOS'+size+'.dsk'

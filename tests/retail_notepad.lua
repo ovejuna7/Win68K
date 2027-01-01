@@ -9,7 +9,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
     local function content(expected)
         wait(140,#expected)
         local base=get(144)
-        assert(base>=0x180000 and base<0x500000)
+        assert(base>=get(78) and base<get(79))
         for i=1,#expected do
             local ch=mem:read_u8(base+i-1)
             assert(ch==expected:byte(i),string.format("byte %d: %d vs %d",i,ch,expected:byte(i)))

@@ -117,7 +117,13 @@ def merge(observations,gates,dest=None):
             r['backend']='native C'
             r['behavior_evidence']='host behavior'
             r['test_id']=evidence[k]
-            if evidence[k]=='deferred-children':
+            if evidence[k]=='winexec':
+                r['limitations']='Desktop Win16 NE tasks only. Bounded command, two slots, current drive and explicit path.'
+                r['next_action']='Check search order, additional show modes and command-line truncation against reference Windows.'
+            elif evidence[k]=='keyboard-hooks':
+                r['limitations']='Q008. Two task-local WH_KEYBOARD hooks, removed keydown input. No global chain, keyup or HC_NOREMOVE.'
+                r['next_action']='Compare peer callbacks and task teardown with Windows 3.1, including application DLLs.'
+            elif evidence[k]=='deferred-children':
                 if r['binding']=='SCROLLWINDOW':
                     r['limitations']='Custom child client only. No update region or scrolling descendants.'
                 elif 'DEFERWINDOWPOS' in r['binding']:

@@ -1,5 +1,6 @@
 /* DOS/68K. All on-disk fields decoded bytewise, including FAT12 pairs. */
 #include "fs.h"
+#include "../core/se30_layout.h"
 static unsigned le(const uint8_t *b) { return b[0]+256u*b[1]; }
 static unsigned be(const uint8_t *b) { return b[1]+256u*b[0]; }
 static uint32_t big(const uint8_t *b) { return (be(b)<<16)|be(b+2); }
@@ -16,7 +17,7 @@ int compare(const char *a,const char *b) {
 /* The desktop floppy stores a sorted list of populated sectors followed by
    their contents. Read the original system partition directly from A:.
    The running C: can have different settings and newly created files. */
-enum { BOOT_START=2048, BOOT_LENGTH=16384, BOOT_SLOTS=960 };
+enum { BOOT_START=SE30_SYSTEM, BOOT_LENGTH=SE30_HFS-SE30_SYSTEM, BOOT_SLOTS=SE30_SLOTS };
 static uint16_t boot_map[BOOT_SLOTS];
 static unsigned boot_count;
 static int boot_sector(unsigned block,uint8_t *data) {
@@ -27,19 +28,19 @@ static int boot_sector(unsigned block,uint8_t *data) {
         else high=i;
     }
     if(low<boot_count && boot_map[low]==block)
-        return !disk_io(0,130+low,data,0);
+        return !disk_io(0,SE30_BODY+low,data,0);
     for(int i=0;i<512;i++) data[i]=0;
     return 1;
 }
 static int boot_volume(Volume *v,uint8_t *b) {
-    if(disk_io(0,126,b,0)||big(b)!=0x57365231) return 0; /* W6R1 */
+    if(disk_io(0,SE30_MAP,b,0)||big(b)!=0x57365231) return 0; /* W6R1 */
     unsigned count=big(b+4);
     if(!count||count>BOOT_SLOTS) return 0;
     for(unsigned i=0;i<count;i++) {
         unsigned offset=12+2*i;
-        if(!(offset%512) && disk_io(0,126+offset/512,b,0)) return 0;
+        if(!(offset%512) && disk_io(0,SE30_MAP+offset/512,b,0)) return 0;
         unsigned block=be(b+offset%512);
-        if(block>=25408 || (i&&block<=boot_map[i-1])) return 0;
+        if(block>=SE30_SECTORS || (i&&block<=boot_map[i-1])) return 0;
         boot_map[i]=block;
     }
     boot_count=count;
@@ -105,8 +106,8 @@ int mount(Volume *v,int drive) {
     /* Enable creation only on our generated volumes. */
     v->writable=big(b+3)==0x57494e36 && big(b+7)==0x384b2020 &&
         le(b+41)==0x574b && le(b+39)==length &&
-        ((drive==EXCHANGE&&v->start==22528&&length==2880)||
-         (drive==SYSTEM&&v->start==2048&&length==16384));
+        ((drive==EXCHANGE&&v->start==SE30_EXCHANGE&&length==SE30_FLOPPY)||
+         (drive==SYSTEM&&v->start==BOOT_START&&length==BOOT_LENGTH));
     for(unsigned i=0;i<v->blocks;i++) if(!sector(v,v->table+i,v->fat+512*i,0)) return 0;
     v->format=bits;
     return 1;

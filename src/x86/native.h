@@ -2,6 +2,7 @@
    The emitted vocabulary has no indirect guest branches or arbitrary host
    stores. The portable interpreter owns faults, prefixes and residual steps. */
 #include <stddef.h>
+#include "../core/se30_layout.h"
 typedef struct {
     PC *pc;
     uint8_t *ds,*stack,*es;
@@ -23,9 +24,11 @@ typedef struct {
     uint8_t original[LIMIT];
     uint16_t code[WORDS];
 } Block;
-/* Free after the small loader cache, below the stack watermark. */
-_Static_assert(SLOTS*sizeof(Block)<=0x20000,"native cache overlaps stack probe");
-static Block *const blocks=(Block *)0x140000;
+/* Shared with the compact loader cache and Quadra Solitaire canvas.
+   Only DOS uses translated blocks, after the loader has relinquished it. */
+_Static_assert(SLOTS*sizeof(Block)<=SE30_STACK-SE30_CACHE,"native cache overlaps stack probe");
+static Block *const blocks=(Block *)SE30_CACHE;
+static PC *native_owner;
 static void native_reset(void) {
     for(unsigned i=0;i<SLOTS;i++) blocks[i].seen=0;
 }

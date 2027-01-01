@@ -1,3 +1,4 @@
+#include "../core/se30_layout.h"
 /* Small desktop window stack. Application state stays with its owner.
    Program Manager is the background and owns its groups and popups. */
 #include "ui.h"
@@ -60,7 +61,7 @@ void task_close(int id) {
     if(!count) {
         /* The empty desktop skips task drawing. Publish the final state
            here so a completed launch cannot leave a phantom last task. */
-        volatile unsigned *t=(volatile unsigned *)0xf0000;
+        volatile unsigned *t=(volatile unsigned *)SE30_TRACE;
         t[70]=count;t[71]=minimized;t[72]=t[73]=t[75]=0;
         ui_reset();pm_return();
     }
@@ -88,24 +89,25 @@ static int pump(int id,int key,int x,int y,int down) {
     } else minimized&=~(1u<<id);
     return win->dirty&&!win->painting;
 }
-int task_show(int id,const char *path) {
-    if(id==WIN16&&path&&(!compare(path,"CLICK")||!compare(path,"CLICK.EXE")))
+static unsigned task_open(int id,const char *path,PC *parent,unsigned show) {
+    if(!parent&&id==WIN16&&path&&(!compare(path,"CLICK")||!compare(path,"CLICK.EXE")))
         path="C:\\WINDOWS\\CLICK.EXE";
     if(id==WIN16) {
         if(wins[0]&&wins[1]) {
-            for(int i=0;i<2;i++) if(path&&!compare(path,running_path[i])) {focus(WIN16+i);return 1;}
-            return 0;
+            if(!parent) for(int i=0;i<2;i++) if(path&&!compare(path,running_path[i])) {focus(WIN16+i);return 32;}
+            return 8;
         }
         if(wins[0]) id=WIN16_SECOND;
     }
     if(task_has(id)) {
         focus(id);
-        return 1;
+        return 32;
     }
-    if(count==4) return 0;
+    if(count==4) return 8;
     if(guest_id(id)) {
-        NE *win=wins[id-WIN16]=guest_window(path,id-WIN16);
-        if(!win) return 0;
+        unsigned error;
+        NE *win=wins[id-WIN16]=guest_window(path,id-WIN16,parent,show,&error);
+        if(!win) return error;
         pm_copy(running_path[id-WIN16],path?path:win->path,39);
     } else if(id==CALCULATOR) calc_start();
     else if(id==NOTEPAD) {
@@ -114,6 +116,9 @@ int task_show(int id,const char *path) {
     } else return 0;
     order[count++]=id;
     focus(id);
+    /* A child gets its first slice from the scheduler. Never enter its
+       interpreter recursively from the caller's service frame. */
+    if(parent) return 0xf001+id-WIN16;
     /* Reach the first paint without redrawing the shell between each
        startup slice. Longer startups yield to the normal event loop. */
     if(guest_id(id)) {
@@ -124,7 +129,13 @@ int task_show(int id,const char *path) {
             if(b->y+b->h+36<=342) b->y+=36;
         }
     }
-    return 1;
+    return 32;
+}
+int task_show(int id,const char *path) {return task_open(id,path,0,1)>=32;}
+unsigned task_exec(PC *parent,const char *command,unsigned show) {
+    unsigned result=task_open(WIN16,command,parent,show);
+    guest_select(parent->ne.task-1);
+    return result;
 }
 
 static void paint_win16(Surface *s,int id) {
@@ -173,7 +184,7 @@ static void paint_win16(Surface *s,int id) {
 }
 Box task_paint(Surface *s,int front) {
     if(!front) pm_base(s);
-    volatile unsigned *t=(volatile unsigned *)0xf0000;
+    volatile unsigned *t=(volatile unsigned *)SE30_TRACE;
     int menu=popup,dialog=modal;
     for(int i=front?count-1:0;i<count;i++) {
         int id=order[i];

@@ -26,7 +26,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
     local function pathhash()
         local hash=0
         for y=115,164 do for x=15,26 do
-            hash=(hash*33+mem:read_u8(0x110000+y*64+x))&0xffffffff
+            hash=(hash*33+mem:read_u8(get(69)+y*64+x))&0xffffffff
         end end
         return hash
     end
@@ -60,7 +60,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
         command:set_value(0);emu.wait(0.35)
     end
     local function black(x,y)
-        return (mem:read_u8(0x110000+y*64+(x>>3))&(128>>(x&7)))~=0
+        return (mem:read_u8(get(69)+y*64+(x>>3))&(128>>(x&7)))~=0
     end
     click(365,221);idle("scroll");expect(152,8);assert(pathhash()~=drawn)
     click(79,221);idle("back");expect(152,0);assert(pathhash()==drawn)

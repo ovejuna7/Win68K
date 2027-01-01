@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "pc.h"
+#include "../src/core/se30_layout.h"
 static PC pc;
 static char clipboard[16385];
 static Volume vol[4];
@@ -9,16 +10,16 @@ static uint8_t exchange[1474560];
 int ram_mode(void) {return 1;}
 int disk_io(int device,uint32_t s,uint8_t *d,int write) {
     if(device==1) {
-        if(s>=25408) return 1;
+        if(s>=SE30_SECTORS) return 1;
         if(s<2) {
             if(write) return 1;
             memset(d,0,512);
-            if(!s) {d[0]='E';d[1]='R';d[2]=2;d[6]=99;d[7]=64;}
-            else {d[0]='P';d[1]='M';d[7]=1;d[10]=88;d[14]=11;d[15]=64;memcpy(d+48,"DOS_FAT_12",10);}
+            if(!s) {d[0]='E';d[1]='R';d[2]=2;d[6]=SE30_SECTORS>>8;d[7]=SE30_SECTORS&255;}
+            else {d[0]='P';d[1]='M';d[7]=1;d[10]=SE30_EXCHANGE>>8;d[11]=SE30_EXCHANGE&255;d[14]=SE30_FLOPPY>>8;d[15]=SE30_FLOPPY&255;memcpy(d+48,"DOS_FAT_12",10);}
             return 0;
         }
-        if(s<22528) return 1;
-        if(write) memcpy(exchange+(s-22528)*512,d,512);else memcpy(d,exchange+(s-22528)*512,512);
+        if(s<SE30_EXCHANGE) return 1;
+        if(write) memcpy(exchange+(s-SE30_EXCHANGE)*512,d,512);else memcpy(d,exchange+(s-SE30_EXCHANGE)*512,512);
         return 0;
     }
     if(device||write||s>=2880) return 1;

@@ -2,6 +2,8 @@
    in the desktop. The isolated virt machine gets a read-only FAT12 image. */
 #include <stddef.h>
 #include "pc.h"
+#include "se30_layout.h"
+#include "../src/platform/se30/reservations.h"
 extern void *memcpy(void *,const void *,size_t);
 static PC fast,slow;
 static Volume volumes[4];
@@ -74,6 +76,23 @@ int smoke(void) {
         REQUIRE(fast.compiled==i+1);
     }
     REQUIRE(fast.compiled==24&&fast.native_steps>6000);
+    /* First revoke an identical block without touching its old bytes.
+       The unchanged key must still trigger recompilation. Then displace
+       the whole compact cache and revisit the same loop once more. */
+    pc_discard_native();
+    install(code,sizeof code);fast.r[CX]=slow.r[CX]=121;
+    REQUIRE(step_both(363)&&fast.compiled==25&&same_memory());
+    pc_discard_native();
+    unsigned ticket=borrow_scratch(LOADER,SE30_STACK-SE30_CACHE);
+    REQUIRE(ticket&&!borrow_scratch(CANVAS,64*342));
+    for(unsigned i=0;i<SE30_CACHE_SLOTS*SE30_SECTOR;i++)
+        ((volatile uint8_t *)SE30_CACHE)[i]=0xa5;
+    install(code,sizeof code);fast.r[CX]=slow.r[CX]=121;
+    REQUIRE(step_both(363)&&fast.compiled==25&&same_memory());
+    REQUIRE(*(volatile uint8_t *)SE30_CACHE==0xa5);
+    REQUIRE(surrender(&scratch_lease,LOADER,ticket));
+    install(code,sizeof code);fast.r[CX]=slow.r[CX]=121;
+    REQUIRE(step_both(363)&&fast.compiled==26&&same_memory());
     code[5]=0;install(code,sizeof code);
     fast.r[CX]=slow.r[CX]=80;
     REQUIRE(step_both(3)&&fast.ip==262);

@@ -14,7 +14,7 @@
     wait(93,1);wait(129,1);snap("first")
     local base=get(144)
     local arena=get(130)
-    assert(base>=0x180000 and base<0x500000)
+    assert(base>=get(78) and base<get(79))
     keys("123");wait(140,3);bytes(base,"123")
     menu(100,190);expect(141,0);expect(142,3);menu(100,125)
     run("notepad",7);expect(70,2)

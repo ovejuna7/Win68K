@@ -3,6 +3,8 @@
 #include "fs.h"
 #include "desktop.h"
 #include "ne.h"
+#include "../core/ownership.h"
+#include "../core/guest_span.h"
 
 enum { AX,CX,DX,BX,SP,BP,SI,DI };
 enum { ES,CS,SS,DS };
@@ -78,7 +80,8 @@ typedef struct PC {
     struct PC *peer;
     Volume *image_volume;
     unsigned image_id,image_size;
-    uint16_t previous;
+    uint16_t previous,show;
+    unsigned (*launch)(struct PC *,const char *,unsigned);
 } PC;
 static inline unsigned linear(unsigned seg,unsigned off) {
     return ((seg<<4)+(uint16_t)off)&0xfffff;
@@ -138,6 +141,8 @@ int pc_check_output(PC *,const char *,unsigned,int);
 int pc_create_output(PC *,const char *);
 int pc_open(PC *,File *,const char *);
 int pc_load(PC *,uint8_t *,unsigned,Volume *,int,unsigned,const char *,const char *,unsigned);
+int pc_compact(PC *,int);
+void pc_discard_native(void);
 void pc_pair(PC *,PC *);
 void pc_close(PC *);
 void pc_int(PC *,unsigned);

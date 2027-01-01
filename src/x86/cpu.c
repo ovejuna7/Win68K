@@ -1,6 +1,8 @@
 /* Integer real mode. One REP iteration is one scheduling unit. The saved
    instruction address includes all prefixes, including across an interrupt. */
 #include "pc.h"
+#include "../platform/se30/reservations.h"
+Lease scratch_lease;
 
 static inline unsigned fetch(PC *p) {
     if(p->ne.active) {
@@ -946,10 +948,14 @@ slow:
     return budget-left;
 }
 
-void pc_run(PC *p,unsigned budget) {
+/* The loader and the Quadra monochrome canvas borrow the same RAM.
+   Their handoff must invalidate metadata outside that borrowed range. */
+void pc_discard_native(void) {
 #if defined(__m68k__) && defined(M7_FAST)
-    if(!p->steps&&!p->reference) native_reset();
+    native_owner=0;
 #endif
+}
+void pc_run(PC *p,unsigned budget) {
     if(p->ne.active) {
         while(!p->stop&&!p->waiting&&budget--) {
             p->start=p->ip;p->steps++;
@@ -959,8 +965,18 @@ void pc_run(PC *p,unsigned budget) {
         if(p->stop) pc_close(p);
         return;
     }
+#if defined(__m68k__) && defined(M7_FAST)
+    unsigned token=p->reference?0:borrow_scratch(TRANSLATOR,SLOTS*sizeof(Block));
+    if(token&&(!p->steps||native_owner!=p)) {
+        native_reset();native_owner=p;
+    }
+#endif
     while(!p->stop && !p->waiting && budget) {
+#if defined(__m68k__) && defined(M7_FAST)
+        if(token) {
+#else
         if(!p->reference) {
+#endif
             unsigned n=quick(p,budget);
             p->steps+=n;
             budget-=n;
@@ -970,5 +986,8 @@ void pc_run(PC *p,unsigned budget) {
         p->start=p->ip; p->steps++;
         step(p);
     }
+#if defined(__m68k__) && defined(M7_FAST)
+    if(token) surrender(&scratch_lease,TRANSLATOR,token);
+#endif
     if(p->stop) pc_close(p);
 }

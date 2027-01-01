@@ -1,7 +1,10 @@
 """Only in-memory 1.44 MiB FAT12 and known Win68K exchange geometry."""
 import struct,re
 from pathlib import Path
-SIZE=1474560
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'scripts'))
+from se30_layout import L
+SIZE=L.FLOPPY*512
 TEXT=b'alpha\r\nsecond line\r\n'
 def key(name):
     if not re.fullmatch(r'[A-Z0-9_]{1,8}\.[A-Z0-9_]{1,3}',name):raise ValueError(name)
@@ -28,13 +31,13 @@ def make(files):
     return bytes(disk)
 def exchange(disk):
     if len(disk)==SIZE:return disk
-    if len(disk)!=25408*512 or disk[0:2]!=b'ER':raise ValueError('unknown disk geometry')
+    if len(disk)!=L.SECTORS*512 or disk[0:2]!=b'ER':raise ValueError('unknown disk geometry')
     for i in range(1,64):
         p=i*512
         if disk[p:p+2]!=b'PM':break
         if disk[p+48:p+80].split(b'\0')[0]==b'DOS_FAT_12':
-            if struct.unpack_from('>II',disk,p+8)!=(22528,2880):raise ValueError('exchange bounds')
-            return disk[22528*512:]
+            if struct.unpack_from('>II',disk,p+8)!=(L.EXCHANGE,L.FLOPPY):raise ValueError('exchange bounds')
+            return disk[L.EXCHANGE*512:]
     raise ValueError('exchange missing')
 def extract(disk,name):
     disk=exchange(disk)

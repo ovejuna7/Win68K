@@ -1,3 +1,4 @@
+#include "../core/se30_layout.h"
 /* Standard keyboard and immediate execution, with a compact scientific panel.
    No FPU required. The SE/30 build uses GCC software double arithmetic. */
 #include "ui.h"
@@ -200,6 +201,6 @@ void calc_paint(void) {
     }
     dropdown(bar,b,popup==2?(cal.wide?1:2):0);
     if(modal) message("Calculator",modal==301?"Enter = result, R = root, I = reciprocal, C = clear.":"Calculator   /   Win68K for Macintosh",CALC_ICON);
-    volatile unsigned *t=(volatile unsigned *)0xf0000;
+    volatile unsigned *t=(volatile unsigned *)SE30_TRACE;
     t[62]=(uintptr_t)display_value();t[63]=cal.wide;
 }

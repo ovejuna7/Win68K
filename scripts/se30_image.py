@@ -4,8 +4,11 @@ from pathlib import Path
 from struct import iter_unpack, pack
 
 OUT = Path(__file__).resolve().parents[1] / 'out/se30'
-SIZE = 2880 * 512
-TRANSFER = 124 * 512
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from se30_layout import L
+SIZE = L.FLOPPY * L.SECTOR
+TRANSFER = L.TRANSFER
 
 
 def total(data):
@@ -13,7 +16,7 @@ def total(data):
 
 
 def build(boot, kernel):
-    if len(boot) != 1024 or boot[:4] != b'LK\x60\x00':
+    if len(boot) != L.BOOT_BYTES or boot[:4] != b'LK\x60\x00':
         raise ValueError('Missing Macintosh boot blocks')
     if kernel[4:8] != b'W68K' or len(kernel) > TRANSFER - 4:
         raise ValueError('Invalid SE/30 kernel header or size')

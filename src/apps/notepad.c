@@ -1,3 +1,4 @@
+#include "../core/se30_layout.h"
 /* One printable-ASCII buffer. Keep offsets in characters, translating
    CR, LF and CRLF on input and writing DOS line endings on output. */
 #include "ui.h"
@@ -311,6 +312,6 @@ void note_paint(void) {
     }
     ui_frame(BOX(right,b.y+54+(rows>lines?scroll*(b.h-89)/(rows-lines):0),18,17),WHITE);
     dropdown(bar,b,popup==2&&wrap?256:0);draw_dialog();
-    volatile unsigned *t=(volatile unsigned *)0xf0000;
+    volatile unsigned *t=(volatile unsigned *)SE30_TRACE;
     t[62]=(uintptr_t)doc.text;t[63]=doc.n;t[64]=doc.dirty;t[65]=hi()-lo();
 }

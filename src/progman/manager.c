@@ -1,6 +1,7 @@
 /* Native Program Manager command routing, group windows and program items.
    Events are ADB edges. No DOS command or file is ever executed on the host. */
 #include "pm.h"
+#include "../core/se30_layout.h"
 #include "ui.h"
 #include "module.h"
 #pragma GCC optimize ("Os")
@@ -499,13 +500,13 @@ extern void wait_input(void);
 void pm_init(Display *d,Surface *scene) {
     unsigned until=0;
     int ok=1;
-    for(int i=0;i<20;i++) if(disk_io(1,256+i,art+512*i,0)) ok=0;
+    for(int i=0;i<20;i++) if(disk_io(1,SE30_ART+i,art+512*i,0)) ok=0;
     pm.resources=ok&&art[0]=='P'&&art[1]=='M'&&art[2]=='3'&&art[3]=='1';
     if(pm.resources) {
         /* The scene stays off screen until all 43 reads succeed. */
         uint8_t sector[512];
         for(int i=0;i<43;i++) {
-            if(disk_io(1,276+i,sector,0)) {ok=0;break;}
+            if(disk_io(1,SE30_ART+20+i,sector,0)) {ok=0;break;}
             for(int j=0;j<(i==42?384:512);j++) {
                 int off=512*i+j;
                 if(scene->depth==1) scene->pixels[off]=sector[j];
@@ -515,7 +516,7 @@ void pm_init(Display *d,Surface *scene) {
         if(ok) {
             present(d,*scene,(Box){0,0,512,342},0,0,0,(Box){0});
             until=rom_ticks()+92;
-            *(volatile unsigned *)0xf0000=0x5736384c;
+            *(volatile unsigned *)SE30_TRACE=0x5736384c;
         }
         d->pointer=art[4]?art+BUTTONS+512:0;
     }

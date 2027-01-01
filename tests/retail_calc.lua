@@ -13,7 +13,7 @@ return function(m,get,expect,click,typekeys,screen,wait,control,travel,button)
     local mem=m.devices[":maincpu"].spaces["program"]
     local function display(id)
         local base,step,off=get(146),get(147),get(149)
-        assert(base>=0x180000 and base<0x500000 and step<128 and get(129)<=16)
+        assert(base>=get(78) and base<get(79) and step<128 and get(129)<=16)
         for i=0,get(129)-1 do
             local addr=base+i*step
             if mem:read_u16(addr+off)==id and mem:read_u8(addr+off+5)==0 then

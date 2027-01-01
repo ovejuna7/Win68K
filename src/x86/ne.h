@@ -602,7 +602,7 @@ enum { GET_VERSION,WAIT_EVENT,GET_MODULE,LENGTH,INIT_TASK,MESSAGE_BOX,INIT_APP,
        W_GETMETAFILEBITS, W_SETMETAFILEBITS,
        W_DLGDIRSELECT, W_DLGDIRLIST,
        W_DEFFRAMEPROC, W_DEFMDICHILDPROC, W_TRANSLATEMDISYSACCEL,
-       W_ENUMWINDOWS,NE_APIS };
+       W_ENUMWINDOWS,W_WINEXEC,NE_APIS };
 #ifdef __m68k__
 typedef struct { uint16_t name,ordinal; uint8_t dll,bytes; } NEImport;
 extern const char ne_strings[];
@@ -724,7 +724,7 @@ typedef struct {
     int mx,my,cursor,cursor_count,double_click,scroll[2][3];
     int tx,ty,visible,painting,dirty,quit,exit_code;
     int pressed,capture,dx,dy;
-    unsigned head,used,depth,last_api;
+    unsigned keyboard_hook[2],used,depth,last_api;
     uint16_t event[NE_EVENTS],param[NE_EVENTS][4];
     uint8_t priority_post[NE_EVENTS];
     NEFrame frame[4];
@@ -743,10 +743,13 @@ static inline WDirectory *directory_rows(NE *n,const WControl *c) {
        b->base>n->workspace_size||b->size>n->workspace_size-b->base) return 0;
     return (WDirectory *)(void *)(n->workspace+b->base);
 }
-/* Large modeless templates use unmapped task storage. Modal dialogs
-   borrow the first sixteen slots and leave the rest untouched. */
+/* The loader reserves extended storage only for large templates. The
+   first modal can borrow it if every parent control fits its snapshot.
+   Nested modals must preserve the parent's upper slots in place. */
 static inline unsigned control_limit(const NE *n) {
-    return n->modal||n->control==n->standard?NE_CHILDREN:NE_LARGE_CHILDREN;
+    if(n->control==n->standard||n->modal>1||
+       (n->modal&&n->dialogs[0].children>NE_CHILDREN)) return NE_CHILDREN;
+    return NE_LARGE_CHILDREN;
 }
 /* Caption appearance is independent of input ownership. */
 static inline int ne_caption_active(const NE *n) {return !n->inactive != !!n->flash;}

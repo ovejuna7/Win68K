@@ -36,6 +36,20 @@ The Quadra tests use 4 and 68 MiB. The SE/30 trials use 4 and 128 MiB. Optional 
 
 For paired 68030 comparisons run `python -I -B scripts/bench_rows.py` for packed rows. Add `--glyph` for text or `--bits` for unaligned transfers. Compare optimized C with the corresponding assembly on the same machine, using identical workloads. Keep application timing separate from the primitive benchmark.
 
+## Memory and module tests
+
+After a normal build, run the following from the repository root. The first three checks use the installed build tools and generated default images.
+
+```powershell
+python -I -B scripts/se30_layout.py --verify
+python -I -B tests/layout.py
+python -I -B tests/backing.py
+```
+
+The layout test checks both sides of the size limits, stale output, sparse maps and writable headroom. The backing test compares two storage models under pressure. The proposed sharing scheme saved no guaranteed peak memory, so the existing sparse disk remains in use.
+
+For the machine tests, supply MAME and your own SE/30 firmware. Set WIN68K_QUADRA_ROMS to your Quadra firmware directory to add those runs. Use `python -I -B tests/memory_machine.py` to build a separate instrumented image. It exercises allocation failure, reuse, Solitaire and executable replacement. The shipping desktop excludes the test module.
+
 ## Win16 probes
 
 After setup, run `Win68K.cmd test-win16-host` with Python, Open Watcom, Visual Studio C++, CMake and the Windows SDK available. Supply the four local/m7 files listed under Full regression first. The host test builds the probes required by the machine tests. For the machine tests, build the default images and supply MAME and SE/30 firmware. For example, run the following from the repository root.
@@ -43,12 +57,13 @@ After setup, run `Win68K.cmd test-win16-host` with Python, Open Watcom, Visual S
 ```powershell
 python -I -B tests/conformance/machine.py --case Q000
 python -I -B tests/conformance/machine.py --case Q007
+python -I -B tests/conformance/machine.py --case Q008 --case Q009
 ```
 
-These runs exercise Win68K at 4 and 128 MiB. Comparing against Windows 3.1 requires separately captured matching reference data and `--reference`. Keep reference installations, executables and captures private. Q002 still has differences in the font inventory. The Q003 cancellation comparison excludes a casing difference. A passing comparison covers the asserted fields only.
+These runs exercise Win68K at 4 and 128 MiB. Comparing against Windows 3.1 requires separately captured matching reference data and `--reference`. Keep reference installations, executables and captures private. Q002 still has differences in the font inventory. The Q003 cancellation comparison excludes a casing difference. Q008 checks keyboard hooks. Its global delivery differs from Windows. Q009 tests selected parent and child launches and has no paired Windows result yet. A passing comparison covers the asserted fields only.
 
 For additional paired measurements, use `python -I -B scripts/bench_rows.py --ddb` for bitmap conversion or `--lookup` for API lookup.
 
 ## Interpreting the results
 
-The inventory in out/m82/wine-ledger.csv includes 1,425 numbered Wine entries across KERNEL, USER and GDI. Alpha12 recorded 561 bindings, including 519 with partial behavior evidence and 42 diagnostic entries. Of the partial entries, 468 have host evidence only and 51 have target evidence. The remaining 864 slots are unbound. No API is certified complete. Auxiliary services are counted separately. A matching import or successful launch alone cannot establish behavior.
+The inventory in out/m82/wine-ledger.csv includes 1,425 numbered Wine entries across KERNEL, USER and GDI. Alpha13 recorded 562 bindings, including 523 with partial behavior evidence and 39 diagnostic entries. The remaining 863 slots are unbound. The 72 auxiliary entries are counted separately. No API is certified complete. Compare the claims with the tests run locally. A host-only ledger omits machine observations.

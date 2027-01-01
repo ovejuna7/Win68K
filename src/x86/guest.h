@@ -2,7 +2,9 @@
 #define GUEST_H
 #include "desktop.h"
 #include "ne.h"
-NE *guest_window(const char *path,int slot);
+struct PC;
+NE *guest_window(const char *path,int slot,struct PC *parent,unsigned show,unsigned *error);
+unsigned task_exec(struct PC *parent,const char *command,unsigned show);
 void guest_select(int slot);
 void guest_drop(int slot);
 int guest_ready(int slot,unsigned ticks);

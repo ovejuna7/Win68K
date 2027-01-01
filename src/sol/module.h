@@ -8,6 +8,7 @@ typedef struct {
     int key,x,y,pressed,clicked,moved,enter,exit;
     Box dirty,outline;
     volatile unsigned *trace;
+    int resume;
 } SolFrame;
 typedef void (*SolEntry)(SolFrame *);
 int sol_load(void);

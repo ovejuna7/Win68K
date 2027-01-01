@@ -37,6 +37,9 @@ static unsigned load_menu(PC *p,unsigned name,int indirect) {
 static unsigned event_type(unsigned msg) {
     return msg>=256&&msg<=265?1:msg==512?2:msg>=513&&msg<=521?4:msg==275?16:msg==15?32:8;
 }
+/* Keep an in-flight input reserved while its callback pumps other messages.
+   The mark moves with the event even if an earlier entry is removed. */
+enum { POSTED=1, KEY_PENDING, KEY_PASSED };
 static int post(PC *p,unsigned hwnd,unsigned msg,unsigned wp,unsigned low,unsigned high) {
     NE *n=&p->ne;
     if(msg==512&&n->used) {
@@ -74,7 +77,8 @@ static unsigned find_event(NE *n,unsigned hwnd,unsigned min,unsigned max) {
         if((min||max)&&(n->event[j]<min||n->event[j]>max)) continue;
         /* A queued USER size notification represents a synchronous
            layout callback. A subsequent posted command needs that layout. */
-        if(n->priority_post[j]||n->event[j]==5) return j;
+        if(n->priority_post[j]==KEY_PENDING) continue;
+        if(n->priority_post[j]==POSTED||n->event[j]==5) return j;
         unsigned rank=n->event[j]==275?3:n->event[j]==WM_PAINT?2:1;
         if(rank<priority) {best=j;priority=rank;}
     }

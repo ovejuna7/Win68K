@@ -1,8 +1,12 @@
 #include "display.h"
+#include "../../core/se30_layout.h"
 #include "pm.h"
 #include "ui.h"
 #include "module.h"
 #include "guest.h"
+#ifdef WIN68K_MEMORY_TEST
+#include "../../../tests/memory_target.h"
+#endif
 extern unsigned rom_ticks(void);
 extern void wait_input(void);
 extern void anchor_mouse(unsigned);
@@ -70,7 +74,7 @@ void se30_main(uint8_t *screen, volatile const uint8_t *keys,
     int hd=boot==0x57363844,rx=0,ry=0;
     if(boot==0x57363846||boot==0x57363847) {
         extern int ram_boot(int);
-        if(!ram_boot(boot==0x57363847)) { *(volatile unsigned *)0xf0000=0x57363845; return; }
+        if(!ram_boot(boot==0x57363847)) { *(volatile unsigned *)SE30_TRACE=0x57363845; return; }
         hd=1;
     }
     app.sensitivity=SPEED_NORMAL;
@@ -78,21 +82,23 @@ void se30_main(uint8_t *screen, volatile const uint8_t *keys,
     Display display;
     Surface video={screen,512,342,64,1};
     Surface scene=video;
-    scene.pixels=(uint8_t *)0x110000; /* Private RAM between kernel and stack. */
+    scene.pixels=(uint8_t *)SE30_SCENE; /* Private RAM between kernel and stack. */
     extern int quadra_init(Surface *,Surface *);
-    if(!quadra_init(&video,&scene)) { *(volatile unsigned *)0xf0000=0x57363851;return; }
+    if(!quadra_init(&video,&scene)) { *(volatile unsigned *)SE30_TRACE=0x57363851;return; }
     if(!desktop_init(&d,scene) || !display_init(&display,video,scene)) return;
     Box dirty=d.dirty;
     if(hd) {
         extern uint8_t __desk[],__desk_end[];
         uint32_t header[128],sum=0,len=(uintptr_t)__desk_end-(uintptr_t)__desk;
-        if(disk_io(1,320,(uint8_t *)header,0)||header[0]!=0x44534b31||header[1]!=len) return;
-        for(unsigned i=0;i<len;i+=512) if(disk_io(1,321+i/512,__desk+i,0)) return;
+        if((uintptr_t)__desk!=SE30_DESKTOP||!len||len%SE30_SECTOR||
+           len>SE30_RESERVED-SE30_DESKTOP||len/SE30_SECTOR>SE30_SYSTEM-SE30_HEADER-1) return;
+        if(disk_io(1,SE30_HEADER,(uint8_t *)header,0)||header[0]!=0x44534b31||header[1]!=len) return;
+        for(unsigned i=0;i<len;i+=SE30_SECTOR) if(disk_io(1,SE30_HEADER+1+i/SE30_SECTOR,__desk+i,0)) return;
         for(unsigned i=0;i<len;i++) sum=sum*33+__desk[i];
         if(sum!=header[2]) return;
         pm_init(&display,&scene);
     }
-    volatile unsigned *state=(volatile unsigned *)0xf0000;
+    volatile unsigned *state=(volatile unsigned *)SE30_TRACE;
     if(app.mode==SOLITAIRE) {
         SolFrame first={.screen=&scene,.resources=art,.ticks=rom_ticks(),.enter=1,.trace=state+30};
         sol_frame(&first);
@@ -105,6 +111,11 @@ void se30_main(uint8_t *screen, volatile const uint8_t *keys,
     int held=(*button&128)==0,visible=0,typing=0;
     state[2]=state[4]=0;
     state[3]=(uintptr_t)video.pixels;
+    /* MAME observation only. Preserve native addresses without encoding
+       these reservations as guest selectors or handles. */
+    state[SE30_TRACE_SCENE]=(uintptr_t)scene.pixels;
+    state[SE30_TRACE_DESKTOP]=SE30_DESKTOP;state[SE30_TRACE_RESERVED]=SE30_RESERVED;
+    state[SE30_TRACE_GUEST]=SE30_GUEST;state[SE30_TRACE_FULL_CACHE]=SE30_FULL_CACHE;
     state[5]=3; /* bit 0 focus, bit 1 open, bits 2-3 capture, bit 5 pressed */
     state[6]=position;
     state[7]=(unsigned)((d.window[COUNTER].y<<16)|d.window[COUNTER].x);
@@ -116,6 +127,12 @@ void se30_main(uint8_t *screen, volatile const uint8_t *keys,
 #ifdef WIN68K_ROW_BENCH
     extern void bench_rows(Surface *,volatile unsigned *);
     bench_rows(&video,state+160);
+#endif
+#ifdef WIN68K_MEMORY_TEST
+    extern unsigned memory_test(volatile unsigned *);
+    extern unsigned module_test(Surface *,const uint8_t *,volatile unsigned *);
+    state[176]=memory_test(state+177);
+    if(!state[176]) state[176]=module_test(&scene,art,state+185);
 #endif
     state[0]=0x57363843; /* W68C: first frame complete */
     for(;;) {

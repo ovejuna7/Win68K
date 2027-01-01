@@ -275,7 +275,7 @@ static void start(unsigned seed) {
     deal(&g,seed);
 }
 static void leave(int resume) {
-    playing=resume; mode=PLAY; reset_pick(); io->exit=1;
+    playing=resume; mode=PLAY; reset_pick(); io->exit=1;io->resume=resume;
 }
 static void menu(int m) {
     reset_pick(); mode=m; line=0;
@@ -497,7 +497,7 @@ __attribute__((section(".entry"))) void sol_main(SolFrame *frame) {
         if(g.won&&mode==PLAY) {wonFrame=1;winTick=io->ticks;reset_pick();}
     }
     lastTick=io->ticks;
-    if(io->exit) return;
+    if(io->exit) {io=0;return;}
     if(refresh) {
         paint(); io->dirty=all;restore(all);
     } else if(repaintPile) {
@@ -523,4 +523,5 @@ __attribute__((section(".entry"))) void sol_main(SolFrame *frame) {
             t[12+i]=top(p)+1;t[19+i]=p->n*256+p->down;
         }
     }
+    io=0;
 }
