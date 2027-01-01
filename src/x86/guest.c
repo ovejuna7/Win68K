@@ -103,7 +103,7 @@ static unsigned audio_ms(void) {return win_ms(rom_ticks());}
 int guest_ready(int slot,unsigned ticks) {
     PC *p=instances[slot];
     if(!p) return 0;
-    if(p->ne.interval||p->ne.beep||p->wave.playing) {
+    if(p->ne.interval||p->ne.beep||p->wave.playing||p->ne.journal.message) {
         unsigned beep=p->ne.beep;
         ne_clock(p,win_ms(ticks));
         if(beep&&!p->ne.beep) se30_tone(0);
@@ -164,7 +164,7 @@ static int load_guest(const char *name,const char *args,int slot,PC *parent) {
 NE *guest_window(const char *path,int slot,PC *parent,unsigned show,unsigned *error) {
     if(path) {
         char name[128];
-        const char *args=command_path(name,path);
+        const char *args=parent?launch_path(name,path):command_path(name,path);
         if(!args) {*error=11;return 0;}
         if(!load_guest(name,args,slot,parent)) {*error=8;return 0;}
     }

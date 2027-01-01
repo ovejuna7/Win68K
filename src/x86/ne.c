@@ -126,7 +126,13 @@ static int relocate(PC *p,File *input,unsigned off,const uint8_t *h,unsigned fir
     if(modules>64||mod>imp||imp>end||end>left||!fits(mod,2*modules,imp)) return 11;
     for(unsigned i=0;i<modules;i++)
         if(!lookup(h+imp,end-imp,le(h+mod+2*i))) return 11;
-    unsigned segments=n->nseg-first,module_fixups=0;
+    /* Every patch consumes at least two distinct file bytes. Bound total
+       work by the mapped spans and a separate CPU budget. Keep the per
+       table, per chain and per byte overlap checks independent. */
+    enum { MAX_MODULE_FIXUPS=8192 };
+    unsigned segments=n->nseg-first,module_fixups=0,budget=0;
+    for(unsigned i=0;i<segments;i++) budget+=n->seg[first+i].file/2;
+    if(budget>MAX_MODULE_FIXUPS) budget=MAX_MODULE_FIXUPS;
     for(unsigned i=0;i<segments;i++) {
         const uint8_t *row=h+le(h+34)+8*i;
         if(!(le(row+4)&256)) continue;
@@ -152,7 +158,7 @@ static int relocate(PC *p,File *input,unsigned off,const uint8_t *h,unsigned fir
                 const uint8_t prefixes[]={0,0x3e,0x36,0x2e,0x26};
                 unsigned len=index==6?2:index==5?3:4;
                 if(type!=5||!add||target||!index||index>6||!s->code||
-                   !fits(at,len,s->file)||++module_fixups>4096)
+                   !fits(at,len,s->file)||++module_fixups>budget)
                     return error(p,"NE FP",pos,index);
                 const uint8_t *q=p->ram+s->base+at;
                 if(index==6?(q[0]!=0x90||q[1]!=0x9b):
@@ -210,7 +216,7 @@ static int relocate(PC *p,File *input,unsigned off,const uint8_t *h,unsigned fir
                cyclic or excessively long chains even if they overlap. */
             unsigned hops=0;
             do {
-                if(!fits(at,type==3?4:2,s->file)||++hops>1024||++module_fixups>4096)
+                if(!fits(at,type==3?4:2,s->file)||++hops>1024||++module_fixups>budget)
                     return error(p,"NE CHAIN",pos,at);
                 for(unsigned j=at;j<at+(type==3?4:2);j++) {
                     if(patched[j/8]&(1u<<(j%8))) return error(p,"NE OVERLAP",pos,at);
@@ -266,7 +272,7 @@ static int load_ne(PC *p,File *f,unsigned off) {
         s->readonly=s->code||!!(flags&128);
         if(i+1==data) {
             n->stack=(s->size+1)&~1u;
-            n->top=n->stack+le(h+18);n->heap=le(h+16);
+            n->top=n->stack+le(h+18);n->heap=n->heap_floor=le(h+16);
             if(n->top+n->heap>65535||s->readonly) return 8;
             s->size=n->top+n->heap;
         }
@@ -389,15 +395,23 @@ unsigned ne_materialize(PC *p,unsigned i) {
     unsigned start,end;
     if(!r->size||!arena_end(n->arena,0,16,p->capacity,&start)||
        !arena_end(start,r->size,16,p->capacity,&end)) return 0;
-    for(unsigned j=0;j<NE_BLOCKS;j++)
-        if(n->global[j].handle&&n->global[j].base<end) return 0;
+    NEBlock *slot=0;
+    for(unsigned j=0;j<NE_GLOBALS;j++)
+        if(n->global[j].handle&&n->global[j].base<end) {
+            /* A live global can pin the frontier. Cache in a disjoint
+               task span instead and leave the frontier untouched. */
+            slot=ne_private_span(p,r->size,16,&start);
+            if(!slot) return 0;
+            break;
+        }
     File f;
     if(pc_open(p,&f,n->path)) return 0;
     uint8_t *dest=guest_buffer(p->ram,p->capacity,start,r->size,G_WRITE);
     int ok=dest&&read_at(&f,r->offset,dest,r->size);
     close_file(&f);
     if(!ok) return 0;
-    n->arena=end;
+    if(slot) *slot=(NEBlock){65535,0,1,0,start,r->size};
+    else n->arena=end;
     return r->base=start;
 }
 /* Nonfaulting probes and faulting CPU accesses share one span check.
@@ -418,7 +432,7 @@ unsigned ne_map(PC *p,unsigned sel,unsigned off,unsigned len,int write) {
     }
     if(sel+8==p->psp&&!write&&fits(off,len,128)) return n->psp_base-128+off;
     if(sel==p->psp&&(!write||off>=0x81)&&fits(off,len,256)) return n->psp_base+off;
-    for(unsigned i=0;i<NE_BLOCKS;i++)
+    for(unsigned i=0;i<NE_GLOBALS;i++)
         if(n->global[i].sel==sel&&fits(off,len,n->global[i].size)) return n->global[i].base+off;
     for(unsigned i=0;i<n->nres;i++)
         if(n->res[i].sel==sel&&(!write||n->res[i].mutable_data)&&fits(off,len,n->res[i].size)) return n->res[i].base+off;
@@ -436,7 +450,7 @@ int ne_writable(PC *p,unsigned addr,unsigned len) {
         if(!n->seg[i].readonly&&fits(addr-n->seg[i].base,len,n->seg[i].size)) return 1;
     for(unsigned i=0;i<n->nres;i++)
         if(n->res[i].sel&&n->res[i].mutable_data&&fits(addr-n->res[i].base,len,n->res[i].size)) return 1;
-    for(unsigned i=0;i<NE_BLOCKS;i++)
+    for(unsigned i=0;i<NE_GLOBALS;i++)
         if(n->global[i].sel&&fits(addr-n->global[i].base,len,n->global[i].size)) return 1;
     return 0;
 }
@@ -463,14 +477,17 @@ static int leaf_image(PC *p,File *f,NELeaf *out) {
     out->base=n->arena;out->sel=n->next_sel;
     for(unsigned i=0;i<codes;i++) {
         const uint8_t *row=h+table+8*i;
-        unsigned start=(unsigned)le(row)<<shift,len=extent(le(row+2));
-        if(start<previous||(le(row+4)&(pair?0x2009:0x2109))||len>extent(le(row+6))||
-           !fits(n->arena,len,p->capacity)) return 0;
-        for(unsigned j=0;j<NE_BLOCKS;j++)
-            if(n->global[j].handle&&n->global[j].base<n->arena+len) return 0;
+        unsigned start=(unsigned)le(row)<<shift,len=extent(le(row+2)),space=extent(le(row+6));
+        if(start<previous||(le(row+4)&(pair?0x2009:0x2109))||len>space||
+           !fits(n->arena,space,p->capacity)) return 0;
+        for(unsigned j=0;j<NE_GLOBALS;j++)
+            if(n->global[j].handle&&n->global[j].base<n->arena+space) return 0;
         if(!read_at(f,start,p->ram+n->arena,len)) return 0;
-        n->seg[n->nseg++]=(NESegment){n->next_sel,len,len,1,n->arena,1,1};
-        n->next_sel+=8;n->arena=(n->arena+len+1)&~1u;
+        /* A trailing instruction operand may lie in declared zero-fill.
+           Keep instruction starts and relocations bounded by file bytes. */
+        memset(p->ram+n->arena+len,0,space-len);
+        n->seg[n->nseg++]=(NESegment){n->next_sel,space,len,1,n->arena,1,1};
+        n->next_sel+=8;n->arena=(n->arena+space+1)&~1u;
         previous=start+len;
     }
     unsigned ordinal=0,shared=0;
@@ -525,7 +542,7 @@ static int leaf_image(PC *p,File *f,NELeaf *out) {
            !fits(n->arena,space+heap,p->capacity)) return 0;
         memset(p->ram+n->arena,0,space+heap);
         if(!read_at(f,start2,p->ram+n->arena,data_len)) return 0;
-        out->data=n->next_sel;n->next_sel+=8;out->heap=heap;out->start=le(h+20);
+        out->data=n->next_sel;n->next_sel+=8;out->heap=n->dll_floor=heap;out->start=le(h+20);
         n->seg[n->nseg++]=(NESegment){out->data,space+heap,data_len,0,n->arena,0,1};
         n->arena=(n->arena+space+heap+1)&~1u;
         bytes=NE_BLOCKS*sizeof(NEBlock);

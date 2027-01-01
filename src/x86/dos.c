@@ -47,7 +47,7 @@ int pc_compact(PC *p,int compact) {
        (p->capacity!=RAM&&p->capacity!=COMPACT_RAM)) return 0;
     if(compact) {
         if(n->arena>COMPACT_RAM) return 0;
-        for(unsigned i=0;i<NE_BLOCKS;i++) {
+        for(unsigned i=0;i<NE_GLOBALS;i++) {
             NEBlock *b=n->global+i;
             if(b->handle&&(b->base>COMPACT_RAM||b->size>COMPACT_RAM-b->base)) return 0;
         }
@@ -67,9 +67,15 @@ void pc_pair(PC *p,PC *first) {
     p->ne.tasks=first->ne.tasks=2;
     if(p->image_volume&&p->image_volume==first->image_volume&&p->image_id==first->image_id&&
        p->image_size==first->image_size&&!compare(p->ne.path,first->ne.path))
+    {
         p->previous=0xf000+first->ne.task;
+        ne_share_hooks(first,p);
+    }
 }
 void pc_close(PC *p) {
+    ne_shell_window(p,0);
+    p->ne.journal.record=p->ne.journal.play=p->ne.journal.active=p->ne.journal.message=0;
+    p->ne.filter_hook[0]=p->ne.filter_hook[1]=0;
     p->ne.keyboard_hook[0]=p->ne.keyboard_hook[1]=0;
     if(p->peer) {
         PC *other=p->peer;
@@ -198,7 +204,7 @@ int pc_create_output(PC *p,const char *s) {
 unsigned pc_reserve_stage(PC *p,unsigned size) {
     unsigned start=p->ne.arena,end;
     if(!start||!arena_end(start,size,1,p->capacity,&end)) return 0;
-    for(unsigned j=0;j<NE_BLOCKS;j++)
+    for(unsigned j=0;j<NE_GLOBALS;j++)
         if(p->ne.global[j].handle&&p->ne.global[j].base<end) return 0;
     p->ne.arena=end;return start;
 }

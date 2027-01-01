@@ -18,4 +18,20 @@ static const char *command_path(char path[128],const char *line) {
     while(*line==' '||*line=='\t') line++;
     return line;
 }
+/* WinExec supplies .EXE when the last component has no suffix.
+   Keep this separate from the general DOS/desktop token parser. */
+static inline const char *launch_path(char path[128],const char *line) {
+    const char *tail=command_path(path,line);
+    if(!tail) return 0;
+    unsigned i=0,first=0,dot=0;
+    for(;path[i];i++) {
+        if(path[i]==':'||path[i]=='\\'||path[i]=='/') {first=i+1;dot=0;}
+        if(path[i]=='.') dot=1;
+    }
+    if(first==i||(!dot&&i>123)) return 0;
+    if(!dot) {
+        path[i++]='.';path[i++]='E';path[i++]='X';path[i++]='E';path[i]=0;
+    }
+    return tail;
+}
 #endif

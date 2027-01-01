@@ -28,7 +28,7 @@ return function(m,get,expect,click,typekeys,screen,check_pointer,wait)
             inspect(first,cfg.guest,second~=0 and cfg.peer or cfg.globals,second~=0 and cfg.compact or cfg.small)
             inspect(second,cfg.peer,cfg.globals,cfg.compact)
         end
-        if s=="survivor" and cfg.name=="Q009" then assert(first~=0 and second==0,"parent recovery") end
+        if s=="survivor" and (cfg.name=="Q009" or cfg.name=="Q011") then assert(first~=0 and second==0,"parent recovery") end
     end
     local function save()
         memory("exit")
@@ -58,7 +58,7 @@ return function(m,get,expect,click,typekeys,screen,check_pointer,wait)
     assert(not drive.exists)
     assert(not drive:load("input.dsk"))
     emu.wait(1);click(25,69);expect(10,0)
-    if cfg.name=="Q004" or cfg.name=="Q005" or cfg.name=="Q008" or cfg.name=="Q009" then
+    if cfg.name=="Q004" or cfg.name=="Q005" or cfg.name=="Q008" or (cfg.name=="Q009" or cfg.name=="Q011") then
         local four=cfg.name=="Q004"
         local name="fra:"..string.lower(cfg.name)..".exe "
         local function trace(s)
@@ -82,7 +82,7 @@ return function(m,get,expect,click,typekeys,screen,check_pointer,wait)
             end
         end
         click(10,10);wait(9,4)
-        if cfg.name=="Q009" then
+        if (cfg.name=="Q009" or cfg.name=="Q011") then
             keys(name.."\r");emu.wait(5);trace("launched")
         else
             keys(name..(four and "W" or "A").."\r");emu.wait(4);trace("first")
@@ -92,7 +92,7 @@ return function(m,get,expect,click,typekeys,screen,check_pointer,wait)
         end
         if four then
             wait(70,1);click(90,93);emu.wait(.5);click(42,46)
-        elseif cfg.name=="Q009" then
+        elseif (cfg.name=="Q009" or cfg.name=="Q011") then
             wait(70,2);click(90,93);wait(9,9);keys("2");emu.wait(1)
             click(280,93);wait(9,10);keys("3");emu.wait(2);wait(70,1)
             trace("survivor");click(90,93);wait(9,9);keys("4")
@@ -130,6 +130,8 @@ return function(m,get,expect,click,typekeys,screen,check_pointer,wait)
             while get(121)<=before and m.time:as_double()<untilTime do emu.wait(.05) end
             assert(get(121)>before,"dialog did not return")
         end
+    elseif cfg.name=="Q013" then
+        wait(9,8);wait(93,1);typekeys("1")
     elseif cfg.name=="Q007" then
         wait(9,8);wait(123,1);wait(93,1)
         emu.wait(.25);screen:snapshot("visible.png")

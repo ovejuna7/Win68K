@@ -1,6 +1,6 @@
 # Win68K for Macintosh SE/30 and Quadra 700
 
-**0.1.0-alpha13 | Source-only prerelease**
+**0.1.0-alpha14 | Source-only prerelease**
 
 Win68K boots a 512 × 342 monochrome desktop on a 68030 Macintosh with 4 MiB of RAM. No System 7 installation or Windows media is needed for the default build. The desktop includes Program Manager, File Manager, a DOS prompt, Calculator, Notepad, Solitaire and two counter demos.
 
@@ -8,13 +8,13 @@ The original Win16 ClickCount program runs in the checked x86 interpreter. Its W
 
 [Wine 10.0](third_party/README.md) is the primary reference for the Win16 interfaces. The host tools check KERNEL, USER and GDI against the bundled Wine specifications. The Macintosh runs Win68K's own 68030 implementations. No Wine installation is required.
 
-## New in alpha13
+## New in alpha14
 
-The SE/30 still boots with 4 MiB. The desktop now has a 320 KiB region and the native application slot has 192 KiB. The build checks both regions, the disk layout and writable space. The default image leaves 186 sparse RAM disk sectors free. A minimum of 72 is reserved at build time for file operations.
+Original WinHelp opened Calculator Help from `A:\CALC.HLP`, accepted input, exited and reopened on the emulated SE/30 at 4 and 128 MiB. The drive-relative form `A:CALC.HLP` failed. General topic navigation and the WinHelp API remain open. In a local panel of 28 original Win16 executables, 18 entered guest code on each profile, up from 17. This measures startup only.
 
-Solitaire now uses a shared native module loader. The loader checks bounds, tracks active references and supports safe replacement in one fixed slot. The 68030 and Quadra 700 use separate cache synchronization paths. The Quadra still interprets x86 code.
+Win16 changes include local heap compaction, larger relocation chains, nested callbacks, keyboard and journal hooks, shell notifications, list controls and selected WinExec launches. The local heap returns different sizes from Windows 3.1 in Q010. Recorder playback used simulated activation changes in a host test. Playback into a second application remains unverified. The retail Program Manager still stops at USER.464 DragObject. Win32 execution is future work.
 
-Win16 changes include keyboard hooks in the owning task and selected WinExec launches with arguments. On the emulated SE/30, 17 of 28 unmodified Win16 programs in the local test panel entered guest code at both 4 and 128 MiB, unchanged from alpha12. That measures startup only. Global hook behavior, Recorder journal recording and WinHelp remain incomplete. Win32 execution is future work.
+The minimum remains 4 MiB. The desktop uses 271,872 of 327,680 bytes. The default RAM disk has 170 free sparse sectors before writes, with a build-time minimum of 72.
 
 ## Build on Windows
 
@@ -47,8 +47,8 @@ The development test-m9 suite passed, including 40 retail SE/30 boots and four Q
 
 Expected SHA-256 for locally built default images with the tested tools
 
-- Win68K-Desktop.dsk - `f8b674184273bfcd88b58d07b0b70344dbe1a74a87c7abd6b84e940ad9e703ea`
-- Win68K-External.dsk - `bf0a11f5961852c511b79c16bf2b129286a8deff349e32aac6f6816cfdaa80cd`
+- Win68K-Desktop.dsk - `e6970348b8db7c674cef067169507ed70af55ee696fe80ff6925bf2e04bf6cb1`
+- Win68K-External.dsk - `b059a820024299db3a7b20780156adf3e817dbf5bcb02d63b8ce051b97f0e636`
 
 Run `Win68K.cmd test-desktop` to replay both drive configurations in MAME. The full Win68K.cmd test-m89 also needs the Visual Studio C++ toolchain with CMake and the Windows SDK, QEMU with qemu-system-m68k, the SE/30 firmware and the four external DOS fixture files listed in [tests](docs/TESTS.md).
 

@@ -140,18 +140,37 @@ def audit(raw):
         role=rows[0][1][0]
         notes.append(dict(role=role))
         if role:
-            layout('IKKX')
-            exact(1,b'\x001');exact(2,b'\x004')
+            layout('IBARAKX')
+            exact(1,struct.pack('>HHH',0,49,1));exact(2,struct.pack('>HHH',0,49,1))
+            exact(3,struct.pack('>I',1));exact(4,struct.pack('>HHH',0,52,1))
+            exact(5,b'\x004')
         else:
             layout('INKBARBARKUKX')
-            exact(1,b'\0\0');exact(2,b'\x000')
+            exact(1,b'\1\0');exact(2,b'\x000')
             for i,key in ((3,49),(6,50)):
                 exact(i,struct.pack('>HHH',0,key,1))
                 exact(i+1,struct.pack('>HHH',0,key,1))
                 exact(i+2,struct.pack('>I',int(key==49)))
             exact(9,b'\x002');exact(10,b'\1\0\1');exact(11,b'\x003')
-        exact(-1,struct.pack('>HHHB',2 if role else 3,0,0,1))
+        exact(-1,struct.pack('>HHHB',1 if role else 3,0,0,1))
     elif q==9:
+        require(rows and rows[0][1] in (b'\0\0',b'\1\1'),'launch role')
+        role=rows[0][1][0]
+        layout('ITKX' if role else 'IELKKX')
+        # The Windows shell contributes a task. Compare the transition
+        # relative to the parent, retaining all raw counts for inspection.
+        tasks=int.from_bytes(rows[2][1][-2:],'big')
+        check(tasks>=2,'child task missing')
+        notes.append(dict(role=role,tasks=tasks))
+        if role:
+            exact(1,b'\1\0\1');exact(2,struct.pack('>HH',51,tasks))
+        else:
+            exact(1,struct.pack('>HH',2,2));exact(2,struct.pack('>BH',1,tasks))
+            exact(3,struct.pack('>HH',50,tasks));exact(4,struct.pack('>HH',52,tasks-1))
+        exact(-1,b'\0\0\1')
+        normalized=[(t,b[:-2].hex(),int.from_bytes(b[-2:],'big')-tasks) if t in 'LK'
+                    else (t,b.hex()) for t,b in rows]
+    elif q==11:
         require(rows and rows[0][1] in (b'\0\0',b'\1\1'),'launch role/previous instance')
         role=rows[0][1][0]
         notes.append(dict(role=role))
@@ -162,6 +181,31 @@ def audit(raw):
             exact(2,b'\1\0\2');exact(3,b'\0\10')
             exact(4,struct.pack('>HH',50,2));exact(5,struct.pack('>HH',52,1))
         exact(-1,b'\0\0\1')
+    elif q==13:
+        layout('KRKSUKX')
+        for i,key in ((0,48),(1,49),(2,49),(5,50)):exact(i,struct.pack('>H',key))
+        exact(3,b'\1\1');exact(4,b'\1')
+        exact(6,struct.pack('>HHHHB',1,1,1,0,1))
+    elif q==12:
+        layout('NN')
+        for i in range(2):exact(i,struct.pack('>IB',0xffffffff,0))
+    elif q==10:
+        layout('DSSSPSSMFSSSSSASX')
+        ds,app=struct.unpack('>HH',rows[0][1])
+        check(ds!=0 and app!=0,'missing DGROUP')
+        sizes=[]
+        actions=[(0,65535),(0,512),(1,0),(0,0),(1,0),(0,0),(0,0),(1,4096),(1,4096),(0,0),(1,0)]
+        for t,r in rows:
+            if t!='S':continue
+            sel,request,actual,delta,same=struct.unpack('>BHHHB',r)
+            check((sel,request)==actions[len(sizes)] and not delta and same==1,'shrink ABI')
+            sizes.append(actual)
+        floor=sizes[0]
+        check(512<=floor<=1024 and sizes[:6]==[floor]*6 and sizes[-2:]==[floor]*2,'automatic minimum')
+        check(sizes[6]>=8192 and 4096<=sizes[7]==sizes[8]<sizes[6],'grow and trim')
+        exact(4,b'\1\1\1');exact(7,b'\0\1\1');exact(8,b'\1\1');exact(14,b'\1\1');exact(16,b'\0\0\1')
+        notes.append(dict(selector=ds,instance=app,extents=sizes))
+        normalized=[(t,b.hex()) for t,b in rows if t!='D']
     else:raise ValueError('unknown case')
     return dict(case=f'Q{q:03}',version=f'{ver&255}.{ver>>8:02}',flags=flags,issues=issues,notes=notes,
                 observations=normalized or [(t,b.hex()) for t,b in rows])
@@ -206,7 +250,7 @@ def compare(ref,target):
     if status=='matched' and a['case'] in ('Q004','Q005','Q007'):status='unverified'
     return dict(case=a['case'],status=status,firstRow=diff,referenceIssues=a['issues'],targetIssues=b['issues'],
                 version=rm['version'],targetRAM=tm['ramMiB'],referenceNotes=a['notes'],targetNotes=b['notes'],
-                scope='per-file observations only, additional concurrency or presentation evidence required' if a['case'] in ('Q004','Q005','Q007','Q008','Q009') else 'observed fields only')
+                scope='per-file observations only, additional concurrency or presentation evidence required' if a['case'] in ('Q004','Q005','Q007','Q008','Q009','Q011') else 'observed fields only')
 if __name__=='__main__':
     try:
         if len(sys.argv)==3:result=compare(*map(Path,sys.argv[1:]))

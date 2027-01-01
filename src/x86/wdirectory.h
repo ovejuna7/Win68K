@@ -25,23 +25,80 @@ static int directory_match(const char *pattern,const char *s) {
     while(*pattern=='*') pattern++;
     return !*pattern||!compare(pattern,".*");
 }
+static WDirectory *list_create(PC *p,WControl *c) {
+    unsigned base;
+    NEBlock *block=ne_private_span(p,sizeof(WDirectory),2,&base);
+    if(!block) return 0;
+    *block=(NEBlock){.handle=65535,.base=base,.size=sizeof(WDirectory)};
+    c->extra[0]=1+(block-p->ne.global);
+    WDirectory *d=directory_rows(&p->ne,c);
+    if(!d) {*block=(NEBlock){0};c->extra[0]=0;return 0;}
+    d->used=d->count=d->top=c->checked=0;
+    return d;
+}
+static unsigned list_insert(WDirectory *d,const char *text,unsigned len,unsigned at) {
+    if(d->count>=132||len+1>sizeof d->text-d->used) return 65534;
+    for(unsigned i=d->count;i>at;i--) d->offset[i]=d->offset[i-1];
+    d->offset[at]=d->used;
+    memcpy(d->text+d->used,text,len+1);d->used+=len+1;d->count++;
+    return at;
+}
+static unsigned list_order(WDirectory *d,const char *text) {
+    unsigned i=d->count;
+    while(i&&compare(list_row(d,i-1),text)>0) i--;
+    return i;
+}
 static void directory_add(WDirectory *d,const char *name,int folder) {
     char row[16]={0};
     unsigned i=0;
     if(folder) row[i++]='[';
     while(*name&&i<14) row[i++]=*name++;
     if(*name||d->count>=132) return;
-    if(folder) row[i]=']';
-    i=d->count++;
-    while(i&&compare(d->row[i-1],row)>0) {
-        memcpy(d->row[i],d->row[i-1],16);i--;
-    }
-    memcpy(d->row[i],row,16);
+    if(folder) row[i++]=']';
+    list_insert(d,row,i,list_order(d,row));
 }
 static unsigned directory_message(PC *p,WControl *c,unsigned msg,unsigned index,unsigned dest) {
     NE *n=&p->ne;
     WDirectory *d=directory_rows(n,c);
     unsigned count=d?d->count:0;
+    if(msg==0x401||msg==0x402) {
+        /* Owner-drawn lists without LBS_HASSTRINGS carry opaque item data. */
+        if((c->style&0x30)&&!(c->style&0x40)) return 65535;
+        unsigned len=0,src;
+        do {
+            if(len==256) return 65534;
+            src=mapped(p,dest,len+1,0);
+            if(!src) return 65535;
+        } while(p->ram[src+len++]);
+        const char *text=(const char *)p->ram+src;
+        if(msg==0x401||index==65535) index=count;
+        if(index>count) return 65535;
+        if(!d&&!(d=list_create(p,c))) return 65534;
+        if(msg==0x401&&(c->style&2)) index=list_order(d,text);
+        unsigned at=list_insert(d,text,len-1,index);
+        if(at<count+1) {
+            if(c->checked>at) c->checked++;
+            n->dirty=1;
+        }
+        return at;
+    }
+    if(msg==0x403) {
+        if(index>=count) return 65535;
+        unsigned pos=d->offset[index],end=pos;
+        while(d->text[end++]) {}
+        move_bytes((uint8_t *)d->text+pos,(uint8_t *)d->text+end,d->used-end);
+        d->used-=end-pos;
+        for(unsigned i=0;i<count;i++) if(i!=index) {
+            unsigned off=d->offset[i];
+            d->offset[i-(i>index)]=off>pos?off-(end-pos):off;
+        }
+        if(c->checked==index+1) c->checked=0;
+        else if(c->checked>index+1) c->checked--;
+        d->count--;
+        if(d->top&&d->top>=d->count) d->top--;
+        n->dirty=1;
+        return d->count;
+    }
     if(msg==0x405) {directory_reset(n,c);return 0;}
     if(msg==0x40c) return count;
     if(msg==0x409) return c->checked?c->checked-1:65535;
@@ -55,12 +112,14 @@ static unsigned directory_message(PC *p,WControl *c,unsigned msg,unsigned index,
         return index;
     }
     if(index>=count) return 65535;
-    if(msg==0x40a) {
-        unsigned copied=copy_out(p,dest,d->row[index],16);
-        return copied?copied:65535;
-    }
-    if(msg==0x40b) {
-        unsigned len=0;while(d->row[index][len]) len++;
+    if(msg==0x40a||msg==0x40b) {
+        const char *row=list_row(d,index);
+        unsigned len=0;while(row[len]) len++;
+        if(msg==0x40a) {
+            unsigned addr=mapped(p,dest,len+1,1);
+            if(!addr) return 65535;
+            memcpy(p->ram+addr,row,len+1);
+        }
         return len;
     }
     return 65535;
@@ -76,13 +135,14 @@ static unsigned directory_dialog(PC *p,unsigned api,unsigned a) {
     WDirectory *d=directory_rows(n,c);
     if(select) {
         if(!d||!c->checked||c->checked>d->count) return 0;
-        const char *row=d->row[c->checked-1];
+        const char *row=list_row(d,c->checked-1);
+        if(!*row) return 0;
         char temp[16]={0};
         if(*row=='[') {
-            if(row[1]=='-'&&row[3]=='-'&&row[4]==']') {temp[0]=row[2];temp[1]=':';}
+            if(row[1]=='-'&&row[2]&&row[3]=='-'&&row[4]==']') {temp[0]=row[2];temp[1]=':';}
             else {
                 unsigned i=0;
-                while(i<13&&row[i+1]!=']') {temp[i]=row[i+1];i++;}
+                while(i<13&&row[i+1]&&row[i+1]!=']') {temp[i]=row[i+1];i++;}
                 temp[i]='\\';
             }
         }
@@ -102,17 +162,8 @@ static unsigned directory_dialog(PC *p,unsigned api,unsigned a) {
     Entry items[MAX_FILES];
     int count=list(p->vol+drive,folder,items);
     if(count<0||count>MAX_FILES) return 0;
-    if(!d) {
-        unsigned i=0;
-        while(i<NE_BLOCKS&&n->global[i].handle) i++;
-        if(i==NE_BLOCKS) return 0;
-        unsigned pos=hole(p,0,sizeof *d,0);
-        if(!pos) return 0;
-        n->global[i]=(NEBlock){.handle=65535,.base=pos,.size=sizeof *d};
-        c->extra[0]=i+1;
-        d=directory_rows(n,c);
-        if(!d) {n->global[i]=(NEBlock){0};c->extra[0]=0;return 0;}
-    }
+    if(!d&&!(d=list_create(p,c))) return 0;
+    d->used=0;
     d->count=d->top=c->checked=0;
     for(int i=0;i<count;i++) {
         Entry *item=items+i;

@@ -629,7 +629,18 @@ const NEImport ne_imports[NE_APIS]={
     {"USER","DEFMDICHILDPROC",447,10},
     {"USER","TRANSLATEMDISYSACCEL",451,6},
     {"USER","ENUMWINDOWS",54,8},
-    {"KERNEL","WINEXEC",166,6}
+    {"KERNEL","WINEXEC",166,6},
+    {"KERNEL","LOCALSHRINK",121,4},
+    {"SHELL","REGISTERSHELLHOOK",102,4},
+    {"USER","CALLMSGFILTER",123,6},
+    {"USER","ENUMTASKWINDOWS",225,10},
+    {"USER","TRACKPOPUPMENU",416,16},
+    {"USER","EXITWINDOWS",7,6},
+    {"KERNEL","DIRECTRESALLOC",168,6},
+    {"USER","LOADICONHANDLER",456,4},
+    {"USER","SHOWSCROLLBAR",267,6},
+    {"SHELL","DRAGQUERYPOINT",13,6},
+    {"SHELL","FINDEXECUTABLE",21,12}
 };
 #endif
 _Static_assert((int)NE_APIS<=NE_LIMIT && (int)NE_LIMIT<NE_RETURN,"gate space");
@@ -665,7 +676,7 @@ static int executable_address(PC *p,unsigned sel,unsigned ip) {
 static void callback(PC *p,unsigned msg,unsigned wp,unsigned low,unsigned high,const uint8_t *create) {
     NE *n=&p->ne;
     unsigned sp=p->r[SP],base=ne_address(p,n->data,0,n->top,1);
-    if(!base||n->depth>=4||sp<n->stack+14+(create?34:0)) {fault(p,BAD_MEM,sp);return;}
+    if(!base||n->depth>=NE_CALLBACKS||sp<n->stack+14+(create?34:0)) {fault(p,BAD_MEM,sp);return;}
     NEFrame *f=&n->frame[n->depth++];
     *f=(NEFrame){p->s[CS],p->ip,sp,sp,p->s[DS],p->s[ES],p->r[AX],p->r[DX],0};
     if(create) {
@@ -888,10 +899,42 @@ static int release_dialog(NE *n,unsigned id) {
     if(owner) {n->control[owner-BUTTON].checked=0;mdi_next(n,owner,0,0);}
     return 1;
 }
+/* These are registered messages in the receiving task's atom space.
+   Never pass a foreign local HWND (both tasks use 1 for their root). */
+static void shell_remove(NE *n) {
+    for(unsigned i=0;i<3;i++) {
+        unsigned id=n->shell_messages[i];
+        if(id&&n->atoms[id-0xc000].refs) n->atoms[id-0xc000].refs--;
+        n->shell_messages[i]=0;
+    }
+}
+static unsigned shell_register(PC *p,unsigned hwnd,unsigned action) {
+    NE *n=&p->ne;
+    if(action!=2||!hwnd) {shell_remove(n);return 0;}
+    if(hwnd!=WINDOW||!n->window.w||(p->peer&&p->peer->ne.shell_messages[0])) return 0;
+    if(n->shell_messages[0]) return 1;
+    const char *names[]={"OTHERWINDOWCREATED","OTHERWINDOWDESTROYED","ACTIVATESHELLWINDOW"};
+    for(unsigned i=0;i<3;i++) {
+        unsigned id=atom_id(n,names[i],0);
+        if(!id) {shell_remove(n);return 0;}
+        n->shell_messages[i]=id;
+    }
+    return 1;
+}
+void ne_shell_window(PC *p,int created) {
+    NE *n=&p->ne;
+    if(!created) shell_remove(n);
+    if(n->shell_present==!!created) return;
+    n->shell_present=!!created;
+    PC *owner=p->peer;
+    if(!owner||owner->stop||!owner->ne.shell_messages[0]) return;
+    if(post(owner,WINDOW,owner->ne.shell_messages[!created],0xf000+n->task,0,0))
+        owner->ne.priority_post[owner->ne.used-1]=POSTED;
+}
 /* Two task-owned WH_KEYBOARD callbacks. A live registration is its own
    opaque token. Never use an argument to DefHookProc as a code address. */
-enum { KEY_HOOK=70, KEY_NEXT };
-static unsigned keyboard_register(unsigned hooks[2],unsigned token,int remove) {
+enum { KEY_HOOK=70, KEY_NEXT, FILTER_HOOK, SESSION_QUERY, SESSION_END, J_RECORD, J_FETCH, J_SKIP };
+static unsigned hook_register(unsigned hooks[2],unsigned token,int remove) {
     if(!token) return 0;
     if(remove) {
         if(hooks[0]==token) hooks[0]=hooks[1];
@@ -901,10 +944,51 @@ static unsigned keyboard_register(unsigned hooks[2],unsigned token,int remove) {
     if(hooks[1]||hooks[0]==token) return 0;
     hooks[1]=hooks[0];hooks[0]=token;return token;
 }
+/* A hook exported by another instance of this very image can execute
+   in the receiving task. Translate by segment index, never by copying
+   a pointer into the installing task. DLL registrations stay local. */
+static unsigned instance_proc(PC *from,PC *to,unsigned token) {
+    if(!to||to->stop||from->peer!=to||to->peer!=from||
+       !(from->previous||to->previous)) return 0;
+    unsigned i=code_address(from,token>>16,(uint16_t)token);
+    if(!i||i>to->ne.nseg||from->ne.seg[i-1].owner) return 0;
+    NESegment *s=&to->ne.seg[i-1];
+    if(!s->code||s->owner||s->file!=from->ne.seg[i-1].file) return 0;
+    return pack(token,s->sel);
+}
+void ne_share_hooks(PC *first,PC *second) {
+    for(int i=1;i>=0;i--) {
+        unsigned proc=instance_proc(first,second,first->ne.keyboard_hook[i]);
+        if(proc) hook_register(second->ne.keyboard_hook,proc,0);
+    }
+}
+static unsigned hook_change(PC *p,unsigned type,unsigned token,int remove) {
+    NE *n=&p->ne;
+    if(type<=1) {
+        unsigned *slot=type?&n->journal.play:&n->journal.record;
+        if(!code_address(p,token>>16,(uint16_t)token)) return 0;
+        if(remove) {
+            if(*slot!=token) return 0;
+            *slot=0;
+            if(type) n->journal.message=0;
+            return 1;
+        }
+        if(n->journal.record||n->journal.play||n->journal.active) return 0;
+        return *slot=token;
+    }
+    if(type!=2&&type!=65535) return !remove&&type>9?~0u:0;
+    if(!code_address(p,token>>16,(uint16_t)token)) return 0;
+    if(type==65535) return hook_register(n->filter_hook,token,remove);
+    unsigned remote=instance_proc(p,p->peer,token);
+    if(remote&&!remove&&p->peer->ne.keyboard_hook[1]) return 0;
+    unsigned result=hook_register(n->keyboard_hook,token,remove);
+    if(result&&remote) hook_register(p->peer->ne.keyboard_hook,remote,remove);
+    return result;
+}
 static void keyboard_callback(PC *p,unsigned fn,unsigned code,unsigned key,unsigned data,unsigned phase) {
     NE *n=&p->ne;
     unsigned sp=p->r[SP],seg=code_address(p,fn>>16,(uint16_t)fn);
-    if(!seg||n->depth>=4||sp<n->stack+12) {fault(p,BAD_MEM,sp);return;}
+    if(!seg||n->depth>=NE_CALLBACKS||sp<n->stack+12) {fault(p,BAD_MEM,sp);return;}
     unsigned b=ne_address(p,n->data,sp-12,12,1);
     if(!b) return;
     n->frame[n->depth++]=(NEFrame){p->s[CS],p->ip,sp,sp,p->s[DS],p->s[ES],fn,fn>>16,phase};
@@ -912,6 +996,53 @@ static void keyboard_callback(PC *p,unsigned fn,unsigned code,unsigned key,unsig
     for(unsigned i=0;i<6;i++) putw16(p,b+2*i,args[i]);
     p->r[SP]=sp-12;p->s[DS]=n->seg[seg-1].owner&&n->dll.data?n->dll.data:n->data;
     p->s[CS]=fn>>16;p->ip=(uint16_t)fn;n->callbacks++;
+}
+/* EVENTMSG is ten packed little-endian guest bytes. Reserve them above
+   the Pascal frame and re-resolve their address on callback return. */
+static int journal_call(PC *p,unsigned phase,unsigned message,unsigned lo,unsigned hi,unsigned stamp) {
+    NE *n=&p->ne;
+    unsigned sp=p->r[SP],fn=phase==J_RECORD?n->journal.record:n->journal.play;
+    if(!fn||n->journal.active||n->depth>=NE_CALLBACKS||sp<n->stack+22||
+       !code_address(p,fn>>16,(uint16_t)fn)) return 0;
+    unsigned buf=ne_map(p,n->data,sp-22,22,1);
+    if(!buf) return 0;
+    buf+=12;
+    putw16(p,buf,message);putw16(p,buf+2,lo);putw16(p,buf+4,hi);
+    putw16(p,buf+6,stamp);putw16(p,buf+8,stamp>>16);
+    n->journal.active=phase;
+    p->r[SP]=sp-10;
+    keyboard_callback(p,fn,phase-J_RECORD,0,pack(sp-10,n->data),phase);
+    n->frame[n->depth-1].restore=sp;
+    return 1;
+}
+static void journal_return(PC *p,const NEFrame *f) {
+    NE *n=&p->ne;
+    n->journal.active=0;
+    if(f->send==J_RECORD) {
+        for(unsigned i=0;i<n->used;i++) if(n->priority_post[i]==JOURNAL_PENDING)
+            n->priority_post[i]=JOURNALED;
+    } else if(f->send==J_FETCH&&n->journal.play) {
+        unsigned b=ne_map(p,n->data,f->sp,10,0);
+        unsigned delay=pack(p->r[AX],p->r[DX]);
+        if(!b||delay>0x7fffffff||word(p,b)<256||word(p,b)>257) {
+            n->journal.play=0;
+            return;
+        }
+        n->journal.message=word(p,b);
+        n->journal.low=word(p,b+2);n->journal.high=word(p,b+4);
+        n->journal.due=n->time+delay;
+    }
+}
+static int journal_pump(PC *p) {
+    NE *n=&p->ne;
+    if(n->journal.active||!n->journal.play||n->used||n->quit||n->modal) return 0;
+    if(!n->journal.message) return journal_call(p,J_FETCH,0,0,0,0);
+    if((int32_t)(n->time-n->journal.due)<0) return 0;
+    unsigned msg=n->journal.message,lo=n->journal.low,hi=n->journal.high;
+    if(!journal_call(p,J_SKIP,msg,lo,hi,n->time)) return 0;
+    n->journal.message=0;
+    post(p,WINDOW,msg,lo&255,1,(lo>>8)|(hi&0xff00));
+    return 1;
 }
 static void gate(PC *p) {
     NE *n=&p->ne;
@@ -928,7 +1059,20 @@ static void gate(PC *p) {
         if(f->sp!=sp) {fault(p,BAD_MEM,sp);return;}
         p->s[CS]=f->cs;p->ip=f->ip;p->r[SP]=f->restore;
         p->s[ES]=f->es;p->s[DS]=f->ds;if(!f->send) {p->r[AX]=f->ax;p->r[DX]=f->dx;}
-        if(f->send==KEY_NEXT) return;
+        if(f->send==SESSION_QUERY) {
+            unsigned accept=!!p->r[AX];
+            p->r[AX]=accept;p->r[DX]=0;
+            callback(p,0x16,accept,0,0,0);
+            if(!p->stop) n->frame[n->depth-1].send=SESSION_END;
+            return;
+        }
+        if(f->send==SESSION_END) {
+            p->r[AX]=f->ax;p->r[DX]=0;
+            if(f->ax) {n->quit=1;n->exit_code=0;}
+            return;
+        }
+        if(f->send>=J_RECORD&&f->send<=J_SKIP) {journal_return(p,f);return;}
+        if(f->send==KEY_NEXT||f->send==FILTER_HOOK) return;
         if(f->send==KEY_HOOK) {
             for(unsigned j=0;j<n->used;j++) if(n->priority_post[j]==KEY_PENDING) {
                 if(p->r[AX]||p->r[DX]) remove_event(n,j);
@@ -988,6 +1132,7 @@ static void gate(PC *p) {
             break;
         }
     }
+    if((api==GET_MESSAGE||api==W_PEEKMESSAGE)&&journal_pump(p)) return;
     if(api==GET_MESSAGE&&find_event(n,word(p,a+8),word(p,a+6),word(p,a+4))==n->used&&!n->quit) {p->waiting=1;return;}
     n->last_api=api;n->calls++;ne_bind(&n->seen,api);
     uint8_t mdi_create[30];
@@ -1044,8 +1189,34 @@ static void gate(PC *p) {
             if((c->parent?c->parent:WINDOW)==ARG(6)&&c->id>=ARG(4)&&c->id<=ARG(2)) c->checked=c->id==ARG(0);
         }
         n->dirty=1;break;
+    case W_EXITWINDOWS:
+        /* Bound this request to the guest session. A second live task
+           requires a coordinated veto pass, so fail before sending. */
+        result=0;
+        if(LONGARG(2)||ARG(0)||p->peer||n->modal||n->depth>=NE_CALLBACKS||!n->window.w||
+           !code_address(p,n->proc_cs,n->proc)||sp+4+bytes<n->stack+14) break;
+        p->r[SP]=sp+4+bytes;p->ip=ret;p->s[CS]=cs;
+        callback(p,0x11,0,0,0,0);
+        if(!p->stop) n->frame[n->depth-1].send=SESSION_QUERY;
+        return;
+    case W_TRACKPOPUPMENU:{
+        unsigned handle=ARG(14),parent=handle-0x300,flags=ARG(12);
+        result=0;
+        if(ARG(4)!=WINDOW||!n->window.w||n->modal||n->popup.handle||ARG(6)||
+           (flags&~12u)||(LONGARG(0)&&!mapped(p,LONGARG(0),8,0))||
+           (!n->menu&&!n->menu_created)||parent>n->menu_count||
+           (parent&&!(n->item[parent-1].flags&16))) break;
+        unsigned rows=0;
+        for(unsigned i=0;i<n->menu_count;i++) rows+=n->item[i].parent==parent;
+        if(!rows) break;
+        int x=(int16_t)ARG(10)-(flags&8?144:flags&4?72:0);
+        n->popup.x=smaller(32767,larger(-32768,x));n->popup.y=ARG(8);
+        n->popup.handle=handle;n->popup.selected=0;n->menu_open=0;
+        n->dirty=p->waiting=1;result=1;
+        break;
+    }
     case W_ENDMENU:result=!!n->menu_open;n->menu_open=0;n->dirty=1;break;
-    case W_ANYPOPUP:result=!!n->modal;break;
+    case W_ANYPOPUP:result=n->modal||n->popup.handle;break;
     case W_INSENDMESSAGE:result=n->depth&&n->frame[n->depth-1].send==1;break;
     case W_SETMESSAGEQUEUE:
         result=ARG(0)&&ARG(0)<=NE_EVENTS&&ARG(0)>=n->used;
@@ -1087,6 +1258,7 @@ static void gate(PC *p) {
         }
         break;
     }
+    case W_LOCALSHRINK:result=local_shrink(p,ARG(2),ARG(0));break;
     case W_GETHEAPSPACES:
         result=n->heap;
         for(int i=0;i<NE_BLOCKS;i++) result-=n->local[i].size;
@@ -1100,7 +1272,7 @@ static void gate(PC *p) {
         result=(!ARG(4)||ARG(4)==n->data)&&ARG(2)==n->top&&ARG(0)>n->top&&ARG(0)<=n->top+n->heap;
         if(result) {
             for(unsigned i=0;i<NE_BLOCKS;i++) if(n->local[i].handle) result=0;
-            if(result) n->heap=ARG(0)-n->top;
+            if(result) n->heap=n->heap_floor=ARG(0)-n->top;
         }
         break;
     case W_SETHANDLECOUNT:result=n->handles=smaller(13,larger(5,ARG(0)));break;
@@ -1163,12 +1335,16 @@ static void gate(PC *p) {
         /* Image segments stay resident for the task lifetime. */
         v=ARG(0)==65535?p->s[DS]:ARG(0);
         result=ne_map(p,v,0,1,0)?v:0;break;
+    case W_REGISTERSHELLHOOK:result=shell_register(p,ARG(2),ARG(0));break;
+    case W_ENUMTASKWINDOWS:
+        if(ARG(8)!=n->task) {result=0;break;}
+        /* fall through */
     case W_ENUMWINDOWS:{
         /* This task exposes one top-level window. Peer HWND values
            belong to another namespace and must not leak across tasks. */
         unsigned fn=LONGARG(4),param=LONGARG(0),resume=sp+4+bytes;
         result=0;
-        if(n->depth>=4||resume<n->stack+10||!code_address(p,fn>>16,(uint16_t)fn)) break;
+        if(n->depth>=NE_CALLBACKS||resume<n->stack+10||!code_address(p,fn>>16,(uint16_t)fn)) break;
         if(!n->window.w) {result=1;break;}
         unsigned base=ne_address(p,n->data,resume-10,10,1);
         if(!base) return;
@@ -1185,7 +1361,7 @@ static void gate(PC *p) {
         unsigned fn=LONGARG(4),param=LONGARG(0),resume=sp+4+bytes;
         unsigned size=api==W_ENUMFONTS?50:146;
         result=0;
-        if(!lookup_dc(n,ARG(12))||n->depth>=4||resume<n->stack+size+50||
+        if(!lookup_dc(n,ARG(12))||n->depth>=NE_CALLBACKS||resume<n->stack+size+50||
            !code_address(p,fn>>16,(uint16_t)fn)) break;
         if(LONGARG(8)&&(checked_string(p,a+8,face,sizeof face)<0||(*face&&compare(face,"System")))) break;
         unsigned lf=resume-size,tm=lf-32,frame=tm-18;
@@ -1204,7 +1380,7 @@ static void gate(PC *p) {
         n->callbacks++;return;
     }
     case W_LINEDDA:
-        if(n->depth>=4||!mapped(p,LONGARG(4),1,0)) {result=0;break;}
+        if(n->depth>=NE_CALLBACKS||!mapped(p,LONGARG(4),1,0)) {result=0;break;}
         n->dda[n->depth].line=line_start((int16_t)ARG(14),(int16_t)ARG(12),(int16_t)ARG(10),(int16_t)ARG(8));
         n->dda[n->depth].proc=LONGARG(4);n->dda[n->depth].arg=LONGARG(0);
         p->r[SP]=sp+4+bytes;p->ip=ret;p->s[CS]=cs;next_point(p);return;
@@ -1212,7 +1388,7 @@ static void gate(PC *p) {
     case W_GETTEMPDRIVE:result='B';break;
     case W_GLOBALLRUNEWEST:
         result=0;
-        for(unsigned i=0;i<NE_BLOCKS;i++)
+        for(unsigned i=0;i<NE_GLOBALS;i++)
             if(n->global[i].handle==ARG(0)) result=ARG(0);
         break;
     case W_OLEREGISTERSERVER:case W_OLEREVOKESERVER:case W_OLEBLOCKSERVER:
@@ -1256,21 +1432,30 @@ static void gate(PC *p) {
     case W_GETSYSTEMPALETTEUSE:case W_GETSYSTEMPALETTEENTRIES:
     case W_GRAYSTRING:case W_SETPARENT:
     case W_SETWINDOWSHOOKEX:case W_UNHOOKWINDOWSHOOKEX:case W_CALLNEXTHOOKEX:
-    case W_DEFDLGPROC:case W_SYSTEMPARAMETERSINFO:case W_DRAWICON:
+    case W_DEFDLGPROC:case W_SYSTEMPARAMETERSINFO:
         result=0;break;
+    case W_CALLMSGFILTER:{
+        unsigned address=LONGARG(2),code=ARG(0);
+        result=0;
+        if(!n->filter_hook[0]||!mapped(p,address,18,1)||n->depth>=NE_CALLBACKS||sp+4+bytes<n->stack+12) break;
+        p->r[SP]=sp+4+bytes;p->ip=ret;p->s[CS]=cs;
+        keyboard_callback(p,n->filter_hook[0],code,0,address,FILTER_HOOK);
+        return;
+    }
     case W_SETWINDOWSHOOK:case W_UNHOOKWINDOWSHOOK:
-        result=ARG(4)==2&&code_address(p,ARG(2),ARG(0))?
-            keyboard_register(n->keyboard_hook,LONGARG(0),api==W_UNHOOKWINDOWSHOOK):0;
+        result=hook_change(p,ARG(4),LONGARG(0),api==W_UNHOOKWINDOWSHOOK);
         break;
     case W_DEFHOOKPROC:{
         result=0;
         unsigned b=mapped(p,LONGARG(0),4,0);
-        if(!b||!n->depth||!n->keyboard_hook[1]) break;
+        if(!b||!n->depth) break;
         NEFrame *f=&n->frame[n->depth-1];
-        if(f->send!=KEY_HOOK||pack(f->ax,f->dx)!=n->keyboard_hook[0]||farval(p,b)!=n->keyboard_hook[0]) break;
+        unsigned *hooks=f->send==KEY_HOOK?n->keyboard_hook:f->send==FILTER_HOOK?n->filter_hook:0;
+        if(!hooks||!hooks[1]||pack(f->ax,f->dx)!=hooks[0]||
+           (farval(p,b)&&farval(p,b)!=hooks[0])) break;
         unsigned code=ARG(10),key=ARG(8),data=LONGARG(4);
         p->r[SP]=sp+4+bytes;p->ip=ret;p->s[CS]=cs;
-        keyboard_callback(p,n->keyboard_hook[1],code,key,data,KEY_NEXT);
+        keyboard_callback(p,hooks[1],code,key,data,KEY_NEXT);
         return;
     }
     case W_WNETGETCONNECTION:result=1;break;
@@ -1344,7 +1529,8 @@ static void gate(PC *p) {
     case W_DRAGACCEPTFILES:
         if(ARG(2)==WINDOW) n->accept_files=!!ARG(0);
         result=0;break;
-    case W_DRAGQUERYFILE:case W_DRAGFINISH:result=0;break; /* no drop handles issued */
+    case W_DRAGQUERYPOINT:case W_DRAGQUERYFILE:case W_DRAGFINISH:result=drop_call(p,api,a);break;
+    case W_FINDEXECUTABLE:result=find_executable(p,a);break;
     case W_PRINTDLG:n->common_error=0x1008;result=0;break; /* PDERR_NODEFAULTPRN */
     case W_COMMDLGEXTENDEDERROR:result=n->common_error;break;
     case W_ESCAPE:result=0;break; /* no printer device */
@@ -1375,7 +1561,7 @@ static void gate(PC *p) {
         if(!t->base||t->size<16) break;
         if(ARG(4+extra)) {
             unsigned first=n->children,focus=n->focus;
-            if(ARG(4+extra)!=WINDOW||!n->window.w||first>=control_limit(n)||n->depth>=4) break;
+            if(ARG(4+extra)!=WINDOW||!n->window.w||first>=control_limit(n)||n->depth>=NE_CALLBACKS) break;
             unsigned style=farval(p,t->base);
             WControl *c=n->control+first;
             *c=(WControl){.edit=4,.cls=slot-n->classes,.style=style,.style_hi=style>>16,
@@ -1560,6 +1746,29 @@ static void gate(PC *p) {
     case LENGTH:{
         char buf[256];
         result=string(p,a,buf,sizeof buf);break;
+    }
+    case W_DIRECTRESALLOC:
+        result=ARG(4)==n->data?heap_op(p,W_GLOBALALLOC,0,ARG(0),2):0;
+        break;
+    case W_LOADICONHANDLER:result=load_icon_masks(p,ARG(2),ARG(0));break;
+    case W_DRAWICON:result=draw_masks(p,ARG(6),(int16_t)ARG(4),(int16_t)ARG(2),ARG(0));break;
+    case W_SHOWSCROLLBAR:{
+        unsigned id=ARG(4),bar=ARG(2),bits=bar==3?3:bar==1?2:1;
+        result=valid_window(n,id)&&bar<=3;
+        if(!result) break;
+        if(bar==2) {
+            if(id<BUTTON) {result=0;break;}
+            n->control[id-BUTTON].hidden=!ARG(0);
+        } else if(id==WINDOW) {
+            n->style=(n->style&~(bits<<20))|(ARG(0)?bits<<20:0);
+        } else {
+            WControl *c=n->control+id-BUTTON;
+            c->bars=(c->bars&~bits)|(ARG(0)?bits:0);
+            c->style_hi=(c->style_hi&~(bits<<4))|(ARG(0)?bits<<4:0);
+            n->resize_pending|=1ULL<<(id-BUTTON);
+            n->paint_pending|=1ULL<<(id-BUTTON);
+        }
+        n->dirty=1;break;
     }
     case W_LOADICON:case CURSOR:case W_COPYICON:case W_COPYCURSOR:case W_DESTROYICON:case W_DESTROYCURSOR:
         result=image_handle(p,api,a);break;
@@ -1880,7 +2089,15 @@ static void gate(PC *p) {
         if(!n->quit&&j==n->used) {result=0;break;}
         v=ptr(p,a+6+skip,18,1);
         if(!v) goto bad;
-        if(!n->quit&&n->keyboard_hook[0]&&n->event[j]==256&&!n->priority_post[j]&&
+        if(!n->quit&&n->journal.record&&n->event[j]==256&&!n->priority_post[j]&&(!skip||(ARG(0)&1))) {
+            unsigned key=n->param[j][1]&255;
+            if(journal_call(p,J_RECORD,256,key|(virtual_key(key,0)<<8),n->param[j][3],n->stamp[j])) {
+                n->priority_post[j]=JOURNAL_PENDING;
+                return;
+            }
+        }
+        if(!n->quit&&n->keyboard_hook[0]&&n->event[j]==256&&
+           (!n->priority_post[j]||n->priority_post[j]==JOURNALED)&&
            (!skip||(ARG(0)&1))) {
             for(unsigned i=0;i<n->used;i++) if(n->priority_post[i]==KEY_PENDING) goto deliver;
             n->priority_post[j]=KEY_PENDING;
@@ -1927,6 +2144,7 @@ deliver:
         }
         result=0;break;
     case DEFAULT_PROC:
+        if(ARG(6)==0x11) {result=1;break;}
         if(ARG(6)==WM_CLOSE) {n->visible=0;msg=WM_DESTROY;}
         result=0;break;
     case INVALIDATE:
@@ -2098,7 +2316,7 @@ deliver:
         if(ARG(0)==FIND_WINDOW&&n->find.ref) {find_action(p,1);break;}
         if(ARG(0)!=WINDOW) {
             result=0;
-            if(!dialog_suffix(n,ARG(0))||n->depth>=4) break;
+            if(!dialog_suffix(n,ARG(0))||n->depth>=NE_CALLBACKS) break;
             for(v=0;v<n->depth;v++) if(n->frame[v].send==CHILD_DESTROY+ARG(0)) break;
             if(v<n->depth) break;
             receiver=ARG(0);msg=WM_DESTROY;break;
@@ -2118,10 +2336,13 @@ deliver:
     p->r[AX]=result;p->r[DX]=api==INIT_TASK?p->show:result>>16;
     if((api==W_CREATEDIALOGPARAM||api==W_CREATEDIALOG)&&result&&!msg) {init_next(p,0);return;}
     if(msg) {
+        if(receiver==WINDOW&&msg==WM_DESTROY&&api!=W_SENDMESSAGE) ne_shell_window(p,0);
         int mdi=receiver!=WINDOW&&mdi_owner(n,receiver)&&
             (api==W_DEFMDICHILDPROC||(api==W_SENDMESSAGE&&mdi_client(n,word(p,a+8))));
         callback(p,msg,wp,l,h,(api==CREATE||api==W_CREATEWINDOWEX)?p->ram+a:
             mdi&&msg==WM_CREATE?mdi_create:0);
+        if(!p->stop&&receiver==WINDOW&&msg==WM_CREATE&&(api==CREATE||api==W_CREATEWINDOWEX))
+            ne_shell_window(p,1);
         if(!p->stop&&receiver!=WINDOW) {
             const uint8_t *cls=n->classes[n->control[receiver-BUTTON].cls].raw;
             unsigned ip=cls[2]+256u*cls[3],sel=cls[4]+256u*cls[5];
@@ -2137,6 +2358,7 @@ bad:
     fault(p,BAD_API,entry->ordinal);
 }
 int ne_step(PC *p) {
+    if(p->ne.popup.handle) {p->waiting=1;return 0;}
     if(p->s[SS]!=p->ne.data||p->r[SP]<p->ne.stack||p->r[SP]>p->ne.top) {
         fault(p,BAD_MEM,((unsigned)p->s[SS]<<16)|p->r[SP]);return 0;
     }
@@ -2160,6 +2382,7 @@ Box ne_item(NE *n,unsigned i) {
     unsigned parent=n->item[i].parent;
     for(unsigned j=0;j<i;j++) pos+=n->item[j].parent==parent;
     int x=n->window.x+4,y=n->window.y+20;
+    if(n->popup.handle==0x300+parent) return (Box){n->popup.x,n->popup.y+pos*16,144,16};
     if(!parent) return (Box){x+pos*48,y,48,16};
     return (Box){x,y+16+pos*16,144,16};
 }
@@ -2173,6 +2396,25 @@ void ne_input(PC *p,int key,int x,int y,int down) {
     }
     n->keys[n->swapped?2:1]=down?128:0;
     n->mx=x;n->my=y;
+    if(n->popup.handle) {
+        unsigned hit=0;
+        for(unsigned i=0;i<n->menu_count;i++)
+            if(n->popup.handle==0x300u+n->item[i].parent&&inside(ne_item(n,i),x,y)) {hit=i+1;break;}
+        if(n->popup.selected!=hit) {n->popup.selected=hit;n->dirty=1;}
+        int release=!down&&n->pressed;
+        n->pressed=down;
+        if(key==27||release||key==13) {
+            if(key!=27&&hit) {
+                WMenu *item=n->item+hit-1;
+                if(item->flags&(3|16|0x800)) return;
+                if(!post(p,WINDOW,WM_COMMAND,item->id,0,0)) p->r[AX]=0;
+                else n->priority_post[n->used-1]=POSTED;
+            }
+            n->popup.handle=n->popup.selected=0;
+            n->dirty=1;p->waiting=0;
+        }
+        return;
+    }
     if(n->modal) {dialog_input(p,key,x,y,down);return;}
     if(n->find.ref&&find_input(p,key,x,y,down)) return;
     if(n->visible) {

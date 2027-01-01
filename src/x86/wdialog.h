@@ -267,7 +267,7 @@ static int modal_start(PC *p,unsigned api,unsigned a) {
             m->request=farval(p,a);
             if(farval(p,request+14)&8) {
                 m->hook=farval(p,request+26);
-                if(!code_address(p,m->hook>>16,(uint16_t)m->hook)||n->depth>=4) {
+                if(!code_address(p,m->hook>>16,(uint16_t)m->hook)||n->depth>=NE_CALLBACKS) {
                     n->common_error=11;goto fail;
                 }
             }
@@ -278,7 +278,7 @@ static int modal_start(PC *p,unsigned api,unsigned a) {
             n->control[3]=(WControl){.box={90,6,120,22},.id=3,.text="Regular"};
             n->children=4;
             if(word(p,request+4)==WINDOW&&m->focus==WINDOW&&m->proc_cs) {
-                if(n->depth>=4||!code_address(p,m->proc_cs,m->proc)) goto fail;
+                if(n->depth>=NE_CALLBACKS||!code_address(p,m->proc_cs,m->proc)) goto fail;
                 m->notify_focus=1;font_focus(p,m,FONT_BLUR);return 1;
             }
             if(m->hook) {font_hook(p,m,FONT_INIT,n->focus,m->request);return 1;}

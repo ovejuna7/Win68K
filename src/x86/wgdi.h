@@ -45,7 +45,7 @@ static unsigned create_object(NE *n,WObject obj) {
                 unsigned end;
                 if(!n->workspace||base>n->arena||n->spill_bytes!=n->arena-base||
                    !arena_end(base,used,1,n->workspace_size,&end)) return 0;
-                for(unsigned j=0;j<NE_BLOCKS;j++)
+                for(unsigned j=0;j<NE_GLOBALS;j++)
                     if(n->global[j].handle&&n->global[j].base<end) return 0;
                 n->spill=base;n->spill_bytes=used;n->arena=end;
             }
@@ -314,7 +314,7 @@ static unsigned flood(NE *n,WDC *d,int x,int y,unsigned rgb,unsigned mode) {
     unsigned limit=n->workspace_size;
     unsigned top;
     if(!arena_end(n->arena,bytes,4,limit,&top)) return 0;
-    for(unsigned i=0;i<NE_BLOCKS;i++)
+    for(unsigned i=0;i<NE_GLOBALS;i++)
         if(n->global[i].handle&&n->global[i].base<limit) limit=n->global[i].base;
     if(top>limit||limit-top<4) return 0;
     uint8_t *mask=n->workspace+n->arena;

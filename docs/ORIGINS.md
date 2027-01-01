@@ -22,7 +22,7 @@ The earlier project consulted historical Windows source, resource descriptions a
 | third_party/wine-10.0 | Unchanged Win16 interface text files and license texts. See [upstream and license](../third_party/README.md). Host checks read them as data. Win68K does not link or run Wine. |
 | tests and toolchain | Project probes, including ClickCount built from tests/fixtures/click.c. Open Watcom builds the Win16 probe. GCC and its compiler support library implement freestanding 68030 builds. The test suite also uses external programs and emulator firmware, supplied separately. See [verification](TESTS.md). |
 
-The Q000 through Q009 Win16 probes in tests/conformance are original project tests. Their source and the native 68030 service changes ship without reference installations, captured results, application binaries or firmware.
+The Q000 through Q013 Win16 probes in tests/conformance are original project tests. Their source and the native 68030 service changes ship without reference installations, captured results, application binaries or firmware.
 
 The memory probes, small replacement module, native loader and layout checks are Win68K project code. The replacement test uses original instruction bytes to check that newly installed code executes.
 

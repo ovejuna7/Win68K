@@ -39,7 +39,7 @@ static unsigned event_type(unsigned msg) {
 }
 /* Keep an in-flight input reserved while its callback pumps other messages.
    The mark moves with the event even if an earlier entry is removed. */
-enum { POSTED=1, KEY_PENDING, KEY_PASSED };
+enum { POSTED=1, KEY_PENDING, KEY_PASSED, JOURNAL_PENDING, JOURNALED };
 static int post(PC *p,unsigned hwnd,unsigned msg,unsigned wp,unsigned low,unsigned high) {
     NE *n=&p->ne;
     if(msg==512&&n->used) {
@@ -77,7 +77,7 @@ static unsigned find_event(NE *n,unsigned hwnd,unsigned min,unsigned max) {
         if((min||max)&&(n->event[j]<min||n->event[j]>max)) continue;
         /* A queued USER size notification represents a synchronous
            layout callback. A subsequent posted command needs that layout. */
-        if(n->priority_post[j]==KEY_PENDING) continue;
+        if(n->priority_post[j]==KEY_PENDING||n->priority_post[j]==JOURNAL_PENDING) continue;
         if(n->priority_post[j]==POSTED||n->event[j]==5) return j;
         unsigned rank=n->event[j]==275?3:n->event[j]==WM_PAINT?2:1;
         if(rank<priority) {best=j;priority=rank;}
@@ -88,6 +88,8 @@ static void media_tick(PC *,unsigned);
 void ne_clock(PC *p,unsigned ms) {
     NE *n=&p->ne;
     n->time=ms;
+    if(n->journal.message&&!n->journal.active&&!n->modal&&(int32_t)(ms-n->journal.due)>=0)
+        p->waiting=0;
     if(p->wave.playing) media_tick(p,ms);
     if(n->beep&&(int32_t)(ms-n->beep)>=0) n->beep=0;
     if(!n->modal&&n->interval&&(int32_t)(ms-n->deadline)>=0) {

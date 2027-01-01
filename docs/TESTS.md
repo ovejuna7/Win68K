@@ -58,12 +58,13 @@ After setup, run `Win68K.cmd test-win16-host` with Python, Open Watcom, Visual S
 python -I -B tests/conformance/machine.py --case Q000
 python -I -B tests/conformance/machine.py --case Q007
 python -I -B tests/conformance/machine.py --case Q008 --case Q009
+python -I -B tests/conformance/machine.py --case Q010 --case Q011 --case Q012 --case Q013
 ```
 
-These runs exercise Win68K at 4 and 128 MiB. Comparing against Windows 3.1 requires separately captured matching reference data and `--reference`. Keep reference installations, executables and captures private. Q002 still has differences in the font inventory. The Q003 cancellation comparison excludes a casing difference. Q008 checks keyboard hooks. Its global delivery differs from Windows. Q009 tests selected parent and child launches and has no paired Windows result yet. A passing comparison covers the asserted fields only.
+These runs exercise Win68K at 4 and 128 MiB. Comparing against Windows 3.1 requires separately captured matching reference data and `--reference`. Keep reference installations, executables and captures private. Q002 still has differences in the font inventory. The Q003 cancellation comparison excludes a casing difference. Alpha14 passed the target assertions for Q000 through Q013 at both sizes. Q008 keyboard hooks, the revised Q009 launch cases and Q012 invalid hook types matched the Windows reference on the tested fields. Q010 preserved contents and lock counts but reported different local heap sizes. Q011 tests launch failure and recovery. Q013 tests journal hooks. Neither has a paired Windows result here.
 
 For additional paired measurements, use `python -I -B scripts/bench_rows.py --ddb` for bitmap conversion or `--lookup` for API lookup.
 
 ## Interpreting the results
 
-The inventory in out/m82/wine-ledger.csv includes 1,425 numbered Wine entries across KERNEL, USER and GDI. Alpha13 recorded 562 bindings, including 523 with partial behavior evidence and 39 diagnostic entries. The remaining 863 slots are unbound. The 72 auxiliary entries are counted separately. No API is certified complete. Compare the claims with the tests run locally. A host-only ledger omits machine observations.
+The inventory in out/m82/wine-ledger.csv includes 1,425 numbered Wine entries across KERNEL, USER and GDI. Alpha14 recorded 570 bindings, including 532 with partial behavior evidence and 38 diagnostic entries. The remaining 855 slots are unbound. The 75 auxiliary entries are counted separately. No API is certified complete. Compare the claims with the tests run locally. A host-only ledger omits machine observations.

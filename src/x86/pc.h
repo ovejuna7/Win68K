@@ -28,13 +28,6 @@ typedef struct {
     char path[128],alias[64];
 } MCIAudio;
 typedef struct {uint16_t tag[128],key[128],capacity,used;} WPQ;
-/* A decoded stream of word transfers, with constant index increments. */
-typedef struct {
-    uint8_t bytes[64];
-    unsigned length,cost,pairs,src,dst,from,to,data,counter,wide;
-    unsigned advance[2],carry_reg,carry_add;
-    uint16_t read[4],write[4];
-} CopyLoop;
 typedef struct PC {
     uint16_t r[8],s[4],ip,flags,start,psp;
     unsigned steps,stop,code,detail;
@@ -68,7 +61,6 @@ typedef struct PC {
     uint8_t dirty[348];
     char output[512];
     unsigned used;
-    CopyLoop loops[16];
     unsigned accelerated,capacity;
     unsigned native_steps,compiled,bails,burst,long_rep;
     NE ne;
@@ -110,6 +102,7 @@ static inline void wr(PC *p,unsigned a,unsigned x) {
 }
 static inline void putw16(PC *p,unsigned a,unsigned x) { wr(p,a,x); wr(p,a+1,x>>8); }
 unsigned ne_leaf(PC *,const char *,int);
+NEBlock *ne_private_span(PC *,unsigned,unsigned,unsigned *);
 unsigned ne_materialize(PC *,unsigned);
 void pc_win_dos(PC *);
 int ne_load(PC *,File *,unsigned);
@@ -143,6 +136,8 @@ int pc_open(PC *,File *,const char *);
 int pc_load(PC *,uint8_t *,unsigned,Volume *,int,unsigned,const char *,const char *,unsigned);
 int pc_compact(PC *,int);
 void pc_discard_native(void);
+void ne_share_hooks(PC *,PC *);
+void ne_shell_window(PC *,int);
 void pc_pair(PC *,PC *);
 void pc_close(PC *);
 void pc_int(PC *,unsigned);

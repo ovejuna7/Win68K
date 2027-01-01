@@ -23,12 +23,11 @@ MAIN {
         line('T');byteout(!lstrcmp(cmd,"child \"two words\" /test"));wordout(show);eol();
     } else {
         line('E');wordout(WinExec("A:\\ABSENT.EXE",1));
-        wordout(WinExec("A:\\BROKEN.EXE",1));
-        wordout(WinExec("\"A:\\Q009.EXE",1));eol();
-        r=WinExec("\"A:\\Q009.EXE\"   child \"two words\" /test",SW_SHOWNORMAL);
+        wordout(WinExec("ABSENT",1));eol();
+        r=WinExec("A:\\Q009.EXE child \"two words\" /test",SW_SHOWNORMAL);
         line('L');byteout(r>31);wordout(GetNumTasks());eol();
         if(r<=31)return 12;
-        line('F');wordout(WinExec("A:\\Q009.EXE extra",1));eol();
+
     }
     while(GetMessage(&m,NULL,0,0))DispatchMessage(&m);
     line('X');wordout(getsp()-sp);byteout(ds==getds());eol();

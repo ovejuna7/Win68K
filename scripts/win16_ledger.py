@@ -117,12 +117,30 @@ def merge(observations,gates,dest=None):
             r['backend']='native C'
             r['behavior_evidence']='host behavior'
             r['test_id']=evidence[k]
-            if evidence[k]=='winexec':
-                r['limitations']='Desktop Win16 NE tasks only. Bounded command, two slots, current drive and explicit path.'
+            if r['binding']=='DIRECTRESALLOC':
+                r['limitations']='Movable global block for current instance. No cross-module ownership transfer.'
+                r['next_action']='Check resource owner lifetime at module release.'
+            elif r['binding'] in ('SETWINDOWSHOOK','UNHOOKWINDOWSHOOK','DEFHOOKPROC'):
+                r['limitations']='Q008 same-image keyboard hooks, explicit message filters and Q013 keyboard journal. No unrelated module chains or mouse journal.'
+                r['next_action']='Verify keyboard and mouse delivery between unrelated applications.'
+            elif r['binding'] in ('LOADICONHANDLER','DRAWICON'):
+                r['limitations']='Dynamic indexed DIB masks, monochrome rendering. No legacy 2.x format, stock or group rendering.'
+                r['next_action']='Check palettes and owner lifetime across module unload.'
+            elif r['binding']=='SHOWSCROLLBAR':
+                r['limitations']='Single root style bits, control visibility and custom child geometry.'
+                r['next_action']='Verify nonclient rendering and hit tests on the desktop.'
+            elif r['binding'] in ('EXITWINDOWS','TRACKPOPUPMENU'):
+                r['limitations']='Single guest session veto and end, standalone popup selection and cancellation. No system reboot or nested menus.'
+                r['next_action']='Exercise multiple windows, vetoes and menu tracking on real applications.'
+            elif r['binding'] in ('ENUMTASKWINDOWS','CALLMSGFILTER'):
+                r['limitations']='Current task root enumeration and explicit WH_MSGFILTER dispatch. No foreign HWND namespace.'
+                r['next_action']='Test cross-task enumeration and system filter order.'
+            elif r['binding']=='LOCALSHRINK':
+                r['limitations']='Q010. Automatic and leaf DLL heaps. No discard notifications or Windows arena overhead.'
+                r['next_action']='Compare exact heap extent rounding, discard and DLL regrowth.'
+            elif evidence[k]=='winexec':
+                r['limitations']='Desktop Win16 NE tasks only. Bounded command, two slots, current drive, implicit EXE and explicit path.'
                 r['next_action']='Check search order, additional show modes and command-line truncation against reference Windows.'
-            elif evidence[k]=='keyboard-hooks':
-                r['limitations']='Q008. Two task-local WH_KEYBOARD hooks, removed keydown input. No global chain, keyup or HC_NOREMOVE.'
-                r['next_action']='Compare peer callbacks and task teardown with Windows 3.1, including application DLLs.'
             elif evidence[k]=='deferred-children':
                 if r['binding']=='SCROLLWINDOW':
                     r['limitations']='Custom child client only. No update region or scrolling descendants.'

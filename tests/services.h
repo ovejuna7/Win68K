@@ -77,6 +77,9 @@ static void services(int alt) {
     CHECK(tail&&!strcmp(tail,"B /save As")&&!strcmp(token,"A:\\X.EXE"));
     CHECK(!command_path(token,"\"unclosed")&&!command_path(token,"\"a\"b")&&!command_path(token,"  "));
     CHECK(!*command_path(token,"prog.exe")&&!strcmp(token,"prog.exe"));
+    CHECK(!*launch_path(token,"A:\\BIN.D\\APP")&&!strcmp(token,"A:\\BIN.D\\APP.EXE"));
+    CHECK(!launch_path(token,"C:\\")&&!launch_path(token,"A:"));
+    CHECK(!strcmp(launch_path(token,"bin.com /x"),"/x")&&!strcmp(token,"bin.com"));
     PC *p=&pc;NE *n=&pc.ne;
     CHECK(pc_load(p,memory,RAM,vol,0,0,"CLICK.EXE","",0x1000));
     if(alt) {
@@ -110,7 +113,7 @@ static void services(int alt) {
     CHECK(CALL(W_MULDIV,4,3,2)==2&&CALL(W_MULDIV,0,1,2)==32768);
     emit("environment");
     unsigned cs0=n->seg[0].sel;
-    CHECK(!CALL(W_SETWINDOWSHOOK,0,ds,2)&&!CALL(W_SETWINDOWSHOOK,0,cs0,99));
+    CHECK(!CALL(W_SETWINDOWSHOOK,0,ds,2)&&CALL(W_SETWINDOWSHOOK,0,cs0,99)==~0u);
     CHECK(!CALL(W_SETWINDOWSHOOK,65535,cs0,2)&&!CALL(W_UNHOOKWINDOWSHOOK,0,cs0,2));
     CHECK(CALL(W_SETWINDOWSHOOK,0,cs0,2)&&!CALL(W_SETWINDOWSHOOK,0,cs0,2));
     CHECK(CALL(W_SETWINDOWSHOOK,1,cs0,2)&&!CALL(W_SETWINDOWSHOOK,2,cs0,2));
@@ -168,7 +171,7 @@ static void services(int alt) {
     putw16(p,mf+32,0);
     CHECK(CALL(W_GLOBALLOCK,h)&&!CALL(W_DELETEMETAFILE,h));
     CHECK(!CALL(W_GLOBALUNLOCK,h)&&CALL(W_DELETEMETAFILE,h)&&!CALL(W_GLOBALSIZE,h));
-    unsigned list[64],count=0;
+    unsigned list[NE_GLOBALS],count=0;
     while((h=CALL(W_GLOBALALLOC,0,1,2))!=0) list[count++]=h;
     CHECK(count==room/65536);
     while(count) CHECK(!CALL(W_GLOBALFREE,list[--count]));
@@ -177,25 +180,25 @@ static void services(int alt) {
        Locked objects and stale selectors must survive opposite free orders. */
     unsigned smallest=room;
     for(unsigned cycle=0;cycle<8;cycle++) {
-        for(unsigned j=0;j<NE_BLOCKS;j++) {
-            list[j]=CALL(W_GLOBALALLOC,2048,0,66);
-            CHECK(list[j]&&CALL(W_GLOBALSIZE,list[j])==2048);
+        for(unsigned j=0;j<NE_GLOBALS;j++) {
+            list[j]=CALL(W_GLOBALALLOC,1024,0,66);
+            CHECK(list[j]&&CALL(W_GLOBALSIZE,list[j])==1024);
         }
         CHECK(!CALL(W_GLOBALALLOC,2,0,2));
         unsigned parity=cycle&1;
-        for(unsigned j=parity;j<NE_BLOCKS;j+=2) {
+        for(unsigned j=parity;j<NE_GLOBALS;j+=2) {
             CHECK(!CALL(W_GLOBALFREE,list[j])&&CALL(W_GLOBALFREE,list[j])==list[j]);
             CHECK(!ne_map(p,list[j],0,2,0));
         }
         unsigned hole=CALL(W_GLOBALCOMPACT,0,0);
-        CHECK(hole<=room-2048*(NE_BLOCKS-1));
+        CHECK(hole<=room-1024*(NE_GLOBALS-1));
         if(hole<smallest) smallest=hole;
-        for(unsigned j=parity;j<NE_BLOCKS;j+=2) {
+        for(unsigned j=parity;j<NE_GLOBALS;j+=2) {
             unsigned old=list[j];
-            list[j]=CALL(W_GLOBALALLOC,2048,0,66);
+            list[j]=CALL(W_GLOBALALLOC,1024,0,66);
             CHECK(list[j]&&list[j]!=old&&!ne_map(p,old,0,2,0));
         }
-        for(unsigned j=0;j<NE_BLOCKS;j++) CHECK(!CALL(W_GLOBALFREE,list[cycle&1?j:NE_BLOCKS-1-j]));
+        for(unsigned j=0;j<NE_GLOBALS;j++) CHECK(!CALL(W_GLOBALFREE,list[cycle&1?j:NE_GLOBALS-1-j]));
         CHECK(CALL(W_GLOBALCOMPACT,0,0)==room);
     }
     printf("Global arena largest hole before %u fragmented %u recovered %u\n",room,smallest,room);
@@ -271,6 +274,26 @@ static void services(int alt) {
     CHECK(CALL(W_SETSCROLLRANGE,0,30,5,0,1)==0&&CALL(W_SETSCROLLPOS,1,42,0,1)==0&&CALL(W_GETSCROLLPOS,0,1)==30);
     CALL(W_GETSCROLLRANGE,98,ds,96,ds,0,1);CHECK(word(p,b+96)==5&&word(p,b+98)==30);
     emit("window-rect");
+    {
+        unsigned style=n->style;
+        CHECK(CALL(W_SHOWSCROLLBAR,1,3,1)&&(n->style&0x300000)==0x300000);
+        CHECK(CALL(W_SHOWSCROLLBAR,0,0,1)&&(n->style&0x300000)==0x200000);
+        CHECK(!CALL(W_SHOWSCROLLBAR,1,2,1)&&!CALL(W_SHOWSCROLLBAR,0,1,999));
+        n->style=style;
+        strcpy((char *)memory+b+128,"CLICK.EXE");
+        CHECK(CALL(W_FINDEXECUTABLE,160,ds,0,0,128,ds)>32&&!strcmp((char *)memory+b+160,"CLICK.EXE"));
+        CHECK(CALL(W_FINDEXECUTABLE,65535,ds,0,0,128,ds)==8);
+        unsigned drop=CALL(W_GLOBALALLOC,40,0,66);
+        unsigned addr=ne_map(p,drop,0,40,1);
+        CHECK(addr&&!CALL(W_DRAGQUERYPOINT,160,ds,drop));
+        putw16(p,addr,8);putw16(p,addr+2,31);putw16(p,addr+4,46);
+        memcpy(memory+addr+8,"ONE.TXT\0TWO.TXT\0",17);
+        CHECK(CALL(W_DRAGQUERYPOINT,160,ds,drop)&&word(p,b+160)==31&&word(p,b+162)==46);
+        CHECK(CALL(W_DRAGQUERYFILE,0,0,0,65535,drop)==2);
+        CHECK(CALL(W_DRAGQUERYFILE,4,160,ds,1,drop)==3&&!strcmp((char *)memory+b+160,"TWO"));
+        CHECK(!CALL(W_DRAGFINISH,drop)&&!CALL(W_GLOBALSIZE,drop));
+        emit("drop-scroll");
+    }
     CHECK(CALL(W_POSTMESSAGE,12,13,4,273,1)&&CALL(W_POSTMESSAGE,0,0,0,16,1));
     CHECK(CALL(W_PEEKMESSAGE,0,16,16,1,96,ds)&&word(p,b+98)==16&&n->used==2);
     CHECK(CALL(GET_MESSAGE,16,16,1,96,ds)&&n->used==1);
@@ -308,6 +331,24 @@ static void graphics_test(void) {
     CHECK(CALL(W_RESTOREDC,65535,d)&&CALL(W_PTVISIBLE,1,1,d)&&!CALL(W_RESTOREDC,65535,d));
     CHECK(CALL(W_MOVETO,6,2,d)==0&&CALL(W_GETCURRENTPOSITION,d)==0x60002&&CALL(W_LINETO,6,12,d));
     CHECK(CALL(W_GETPIXEL,6,9,d)==0);
+    {
+        CHECK(!CALL(W_DIRECTRESALLOC,56,16,65535));
+        unsigned src=CALL(W_DIRECTRESALLOC,56,16,ds),data=ne_map(&pc,src,0,56,1);
+        CHECK(src&&data);
+        memset(memory+data,0,56);
+        CHECK(!CALL(W_LOADICONHANDLER,1,src));
+        putw16(&pc,data,40);putw16(&pc,data+4,4);putw16(&pc,data+8,2);
+        putw16(&pc,data+12,1);putw16(&pc,data+14,1);
+        memset(memory+data+44,255,3);memory[data+48]=0x50;memory[data+52]=0x30;
+        unsigned icon=CALL(W_LOADICONHANDLER,1,src),clone=CALL(W_COPYICON,icon,ds);
+        CHECK(icon&&clone&&icon!=clone&&!CALL(W_GLOBALFREE,src));
+        CHECK(CALL(W_DESTROYICON,icon)&&!CALL(W_DRAWICON,icon,6,5,d));
+        CHECK(CALL(W_DRAWICON,clone,6,5,d));
+        CHECK(CALL(W_GETPIXEL,6,5,d)==0&&CALL(W_GETPIXEL,6,6,d)==0xffffff);
+        CHECK(CALL(W_GETPIXEL,6,7,d)==0&&CALL(W_GETPIXEL,6,8,d)==0xffffff);
+        CHECK(CALL(W_DESTROYICON,clone)&&!CALL(W_DESTROYICON,clone));
+        emit("icon-masks");
+    }
     CHECK(CALL(W_MOVETOEX,32,ds,9,10,d)&&word(&pc,base+32)==12);
     CHECK(CALL(W_GETCURRENTPOSITIONEX,32,ds,d)&&word(&pc,base+32)==10);
     unsigned solid=CALL(W_CREATESOLIDBRUSH,0,0);
@@ -366,8 +407,8 @@ static void graphics_test(void) {
     CHECK(CALL(W_EXTFLOODFILL,1,0,0,7,7,m)&&CALL(W_GETPIXEL,12,12,m)==0xffffff);
     unsigned frontier=pc.ne.arena,capacity=pc.ne.workspace_size;
     /* Emulate lending the top of a 4 MiB guest to a second task. */
-    NEBlock saved=pc.ne.global[NE_BLOCKS-1];
-    NEBlock *tail=pc.ne.global+NE_BLOCKS-1;
+    NEBlock saved=pc.ne.global[NE_GLOBALS-1];
+    NEBlock *tail=pc.ne.global+NE_GLOBALS-1;
     tail->handle=1;tail->base=COMPACT_RAM-1;tail->size=2;
     CHECK(!pc_compact(&pc,1)&&pc.capacity==capacity&&pc.ne.workspace_size==capacity);
     tail->base=~0u;
@@ -425,6 +466,8 @@ static void more_tests(void) {
         pc_run(p,100);CHECK(p->stop==LOAD_ERROR&&p->detail==11&&!n->dll.initializing);
         CHECK(pc_load(p,memory,cap,vol,0,0,"DUAL.EXE","",0x1000));
         CHECK(n->nseg==9&&n->dll.initial_cs==n->seg[7].sel&&n->dll.entry[0].cs==n->seg[6].sel);
+        CHECK(n->seg[7].file==17&&n->seg[7].size==19&&!memory[n->seg[7].base+17]);
+        CHECK(!ne_map(p,n->seg[7].sel,17,1,0));
         pc_run(p,100);CHECK(p->stop==DONE&&p->code==42);
     }
     CHECK(!pc_load(p,memory,RAM,vol,0,0,"ROOM.EXE","",0x1000)&&p->detail==8);
@@ -552,7 +595,25 @@ static void extras(void) {
         CHECK(CALL(W_DLGDIRSELECT,8,120,ds,1)&&!compare((char*)memory+b+120,"A:"));
         CHECK(!CALL(W_SENDDLGITEMMESSAGE,0,0,0,0x405,8,1));
         CHECK(CALL(W_GLOBALCOMPACT,0,0)==free0);
-        n->control[1].edit=0;
+        unsigned style=n->control[1].style;
+        n->control[1].style=2;
+        CHECK(CALL(W_SENDMESSAGE,65535,ds,0,0x401,3)==65535&&CALL(W_GLOBALCOMPACT,0,0)==free0);
+        strcpy((char*)memory+b+88,"Zulu");
+        CHECK(!CALL(W_SENDMESSAGE,88,ds,0,0x401,3));
+        CHECK(!CALL(W_SENDMESSAGE,0,0,0,0x407,3));
+        strcpy((char*)memory+b+88,"An item longer than a FAT name");
+        CHECK(!CALL(W_SENDMESSAGE,88,ds,0,0x401,3));
+        CHECK(CALL(W_SENDMESSAGE,0,0,0,0x409,3)==1);
+        CHECK(CALL(W_SENDMESSAGE,120,ds,0,0x40a,3)==30&&!strcmp((char*)memory+b+120,"An item longer than a FAT name"));
+        CHECK(CALL(W_SENDMESSAGE,88,ds,3,0x402,3)==65535);
+        CHECK(CALL(W_SENDMESSAGE,0,0,0,0x403,3)==1&&!CALL(W_SENDMESSAGE,0,0,0,0x409,3));
+        CHECK(CALL(W_SENDMESSAGE,120,ds,0,0x40a,3)==4&&!strcmp((char*)memory+b+120,"Zulu"));
+        memory[b+88]=0;
+        CHECK(!CALL(W_SENDMESSAGE,88,ds,0,0x402,3)&&!CALL(W_SENDMESSAGE,120,ds,0,0x40a,3)&&!memory[b+120]);
+        for(unsigned i=2;i<132;i++) CHECK(CALL(W_SENDMESSAGE,88,ds,65535,0x402,3)==i);
+        CHECK(CALL(W_SENDMESSAGE,88,ds,0,0x401,3)==65534&&CALL(W_SENDMESSAGE,0,0,0,0x40c,3)==132);
+        CHECK(!CALL(W_SENDMESSAGE,0,0,0,0x405,3)&&CALL(W_GLOBALCOMPACT,0,0)==free0);
+        n->control[1].style=style;n->control[1].edit=0;
     }
     CHECK(CALL(W_SETDLGITEMINT,1,-20,7,1)&&!strcmp(n->button,"-20"));
     CHECK(CALL(W_GETDLGITEMINT,1,60,ds,7,1)==65516&&word(&pc,b+60)==1);
@@ -597,7 +658,29 @@ static void extras(void) {
     CHECK(CALL(W_CHANGEMENU,512,0,0,0,81,h)&&CALL(W_GETMENUITEMCOUNT,h)==2);
     CHECK(CALL(W_REMOVEMENU,0,43,h)&&CALL(W_DELETEMENU,1024,0,h)&&!CALL(W_GETMENUITEMCOUNT,h));
     CHECK(CALL(W_DESTROYMENU,h)&&!CALL(W_ISMENU,h));
-    h=ZERO(W_CREATEPOPUPMENU);CHECK(h&&CALL(W_DESTROYMENU,h));
+    h=ZERO(W_CREATEPOPUPMENU);
+    CHECK(h&&!CALL(W_TRACKPOPUPMENU,0,0,1,0,32,20,0,h));
+    CHECK(CALL(W_APPENDMENU,32,ds,43,0,h));
+    CHECK(!CALL(W_TRACKPOPUPMENU,65535,ds,1,0,32,20,0,h));
+    CHECK(!CALL(W_TRACKPOPUPMENU,0,0,5,0,32,20,0,h));
+    for(unsigned cancel=0;cancel<2;cancel++) {
+        PC *p=&pc;
+        unsigned args[]={0,n->seg[0].sel,0,0,1,0,20,20,0,h};
+        unsigned saved=n->used,base=n->top-20;
+        for(unsigned i=0;i<10;i++) putw16(p,b+base+i*2,args[i]);
+        p->r[SP]=base;p->s[CS]=NE_GATE;p->ip=W_TRACKPOPUPMENU;
+        pc_run(p,1);
+        CHECK(!p->stop&&p->waiting&&n->popup.handle==h&&p->r[SP]==n->top);
+        if(cancel) ne_input(p,27,0,0,0);
+        else {ne_input(p,0,28,25,1);ne_input(p,0,28,25,0);}
+        CHECK(!p->waiting&&!n->popup.handle&&n->used==saved+!cancel);
+        if(!cancel) CHECK(n->event[saved]==273&&n->param[saved][1]==43);
+        n->used=saved;
+    }
+    CHECK(CALL(W_DESTROYMENU,h));
+    ne_input(&pc,0,40,40,0); /* restore the clipped pointer for GETMESSAGEPOS */
+    CHECK(!CALL(W_EXITWINDOWS,1,0,0)&&!CALL(W_EXITWINDOWS,0,1,0));
+    emit("popup-session");
     CHECK(CALL(W_OPENCLIPBOARD,1)&&!CALL(W_OPENCLIPBOARD,2)&&ZERO(W_GETOPENCLIPBOARDWINDOW)==1);
     CHECK(ZERO(W_EMPTYCLIPBOARD)&&ZERO(W_GETCLIPBOARDOWNER)==1);
     unsigned data=CALL(W_GLOBALALLOC,8,0,2);
@@ -962,6 +1045,16 @@ static void boundary_tests(void) {
     CHECK(brush&&n->patterns[brush-0x200][0]==0xaa&&CALL(W_DELETEOBJECT,brush));
     struct NEResource synthetic[2]={{0}};n->res=synthetic;
     n->nres=2;n->res[0].type=0x8002;n->res[0].id=0x8007;n->res[0].base=info;n->res[0].size=79;
+    {
+        unsigned frontier=n->arena,space=CALL(W_GLOBALCOMPACT,0,0);
+        n->res[1].offset=0x7fffffff;n->res[1].size=16;
+        CHECK(!ne_materialize(p,1)&&!n->res[1].base&&n->arena==frontier);
+        CHECK(CALL(W_GLOBALCOMPACT,0,0)==space);
+        n->res[1].offset=0;
+        unsigned cached=ne_materialize(p,1);
+        CHECK(cached&&!(cached&15)&&memory[cached]=='M'&&memory[cached+1]=='Z');
+        CHECK(ne_materialize(p,1)==cached&&n->arena==frontier&&CALL(W_GLOBALCOMPACT,0,0)<space);
+    }
     CHECK(!CALL(W_LOADBITMAP,7,0,ds));n->res[0].size=80;
     unsigned loaded=CALL(W_LOADBITMAP,7,0,ds);
     CHECK(loaded&&CALL(W_GETBITMAPBITS,160,ds,16,0,loaded)==16&&memory[b+174]==0xc3);
@@ -1085,12 +1178,45 @@ static void layout_tests(void) {
     CHECK(guard&&!CALL(W_LOCALALLOC,3072,64)&&n->arena==previous);
     CHECK(!CALL(W_GLOBALFREE,guard)&&CALL(W_LOCALALLOC,3072,64)==n->top&&n->heap==3072);
     CHECK(!CALL(W_LOCALALLOC,65535,64));
+    emit("heap-growth");
+    {
+        unsigned floor=n->heap_floor,old=n->arena;
+        CHECK(!CALL(W_LOCALSHRINK,0,n->seg[0].sel)&&n->arena==old);
+        CHECK(CALL(W_LOCALSHRINK,1,ds)==3072&&n->arena==old);
+        CHECK(!CALL(W_LOCALFREE,n->top));
+        unsigned fixed=CALL(W_LOCALALLOC,64,0),gap=CALL(W_LOCALALLOC,256,0);
+        unsigned moving=CALL(W_LOCALALLOC,128,2),locked=CALL(W_LOCALLOCK,moving);
+        CHECK(fixed&&gap&&moving&&locked==gap+256);
+        memset(memory+b+locked,0x9b,128);
+        CHECK(!CALL(W_LOCALFREE,gap));
+        CHECK(CALL(W_LOCALSHRINK,2048,0)==2048&&memory[b+locked+127]==0x9b);
+        CHECK(CALL(W_LOCALFLAGS,moving)==1&&!CALL(W_LOCALUNLOCK,moving));
+        CHECK(CALL(W_LOCALSHRINK,0,ds)==(floor>192?floor:192));
+        CHECK(CALL(W_LOCALLOCK,moving)==gap&&memory[b+gap]==0x9b&&memory[b+gap+127]==0x9b);
+        CHECK(!CALL(W_LOCALUNLOCK,moving)&&!CALL(W_LOCALFREE,moving)&&!CALL(W_LOCALFREE,fixed));
+        CHECK(CALL(W_LOCALSHRINK,0,ds)==floor&&n->arena==previous);
+        unsigned saved=n->next_sel;
+        n->next_sel=0xfff7;
+        CHECK(!CALL(W_LOCALALLOC,3072,2)&&n->heap==floor&&n->arena==previous);
+        n->next_sel=saved;
+        for(int pass=0;pass<10;pass++) {
+            CHECK(CALL(W_LOCALALLOC,3072,0)==n->top&&!CALL(W_LOCALFREE,n->top));
+            CHECK(CALL(W_LOCALSHRINK,0,0)==floor&&n->arena==previous);
+        }
+    }
+    emit("local-shrink");
     strcpy((char *)memory+b+32,"CLICK.EXE");
     CHECK(CALL(W_ANSITOOEM,48,ds,32,ds)&&CALL(W_OEMTOANSI,48,ds,48,ds)&&!strcmp((char *)memory+b+48,"CLICK.EXE"));
     CHECK(!CALL(W_ANSITOOEM,65535,ds,32,ds));
     unsigned fd=CALL(W_OPENFILE,0,64,ds,32,ds);
     CHECK(fd==5&&memory[b+64]==136&&!word(p,b+66)&&!strcmp((char *)memory+b+72,"CLICK.EXE"));
+    p->r[BX]=fd;p->r[AX]=0x4400;p->r[DX]=65535;
+    CHECK(ZERO(W_DOS3CALL)==0x4400&&!(p->flags&CF)&&p->files[fd-5].pos==0);
+    p->r[AX]=0x4402;
+    CHECK((ZERO(W_DOS3CALL)&65535)==1&&(p->flags&CF));
     CHECK(CALL(W__LREAD,2,48,ds,fd)==2&&word(p,b+48)==0x5a4d&&!CALL(W__LCLOSE,fd));
+    p->r[AX]=0x4400;
+    CHECK((ZERO(W_DOS3CALL)&65535)==6&&(p->flags&CF));
     CHECK(CALL(W_OPENFILE,0xc000,64,ds,0,0)==5&&!p->files[0].vol);
     CHECK(CALL(W_OPENFILE,2,64,ds,32,ds)==65535&&word(p,b+66)==5);
     CHECK(CALL(W_OPENFILE,0,65530,ds,32,ds)==65535);
@@ -1146,6 +1272,11 @@ static void layout_tests(void) {
     CHECK(!n->depth&&!p->stop&&p->r[SP]==n->top&&p->r[AX]==1&&n->callbacks==4);
     CHECK(CALL(W_LINEDDA,0,0,0,cs,2,2,2,2)&&n->callbacks==4);
     CHECK(!CALL(W_LINEDDA,0,0,0,0,3,3,2,2));
+    n->depth=NE_CALLBACKS-1;
+    CHECK(CALL(W_LINEDDA,0,0,0,cs,2,2,2,2)&&n->depth==NE_CALLBACKS-1);
+    n->depth=NE_CALLBACKS;
+    CHECK(!CALL(W_LINEDDA,0,0,0,cs,2,2,2,2)&&n->depth==NE_CALLBACKS);
+    n->depth=0;
     emit("line-callback");
     n->window=(Box){0,0,300,150};
     CHECK(CALL(W_SETTIMER,0,cs,50,10,1)==10);
@@ -1246,11 +1377,44 @@ static void layout_tests(void) {
     CHECK(font_dc&&!CALL(W_ENUMFONTS,0,0,0,ds,0,0,font_dc));
     CHECK(!CALL(W_ENUMFONTFAMILIES,0,0,0,cs,65535,ds,font_dc));
     CHECK(!CALL(W_ENUMWINDOWS,0,0,0,ds));
+    CHECK(!CALL(W_ENUMTASKWINDOWS,0,0,0,cs,7));
+    CHECK(!CALL(W_CALLMSGFILTER,2,32,ds));
+    CHECK(CALL(W_SETWINDOWSHOOK,0,cs,65535));
+    CHECK(!CALL(W_CALLMSGFILTER,2,65535,ds));
     {
-        unsigned args[]={0,cs,0x3456,0x789a,0,cs};
-        sp=n->top-12;
-        for(unsigned j=0;j<6;j++) putw16(p,b+sp+2*j,args[j]);
-        p->s[CS]=NE_GATE;p->ip=W_ENUMWINDOWS;p->r[SP]=sp;
+        unsigned args[]={0,cs,2,32,ds};
+        sp=n->top-10;
+        for(unsigned j=0;j<5;j++) putw16(p,b+sp+2*j,args[j]);
+        p->s[CS]=NE_GATE;p->ip=W_CALLMSGFILTER;p->r[SP]=sp;
+        memory[code_base+1]=8;pc_run(p,1);
+        unsigned frame=b+p->r[SP];
+        CHECK(!p->stop&&n->depth==1&&p->s[CS]==cs&&word(p,frame+4)==32&&
+              word(p,frame+6)==ds&&!word(p,frame+8)&&word(p,frame+10)==2);
+        p->r[AX]=1;pc_run(p,2);
+        CHECK(!p->stop&&!n->depth&&p->r[SP]==n->top&&p->r[AX]==1);
+    }
+    CHECK(CALL(W_UNHOOKWINDOWSHOOK,0,cs,65535));
+    CHECK(!CALL(W_REGISTERSHELLHOOK,2,88));
+    {
+        static PC other;
+        other=(PC){0};other.ne.task=2;other.peer=p;p->peer=&other;
+        unsigned prior=n->used;
+        CHECK(CALL(W_REGISTERSHELLHOOK,2,1)&&CALL(W_REGISTERSHELLHOOK,2,1));
+        ne_shell_window(&other,1);ne_shell_window(&other,1);ne_shell_window(&other,0);
+        CHECK(n->used==prior+2&&n->event[prior]==n->shell_messages[0]&&
+              n->event[prior+1]==n->shell_messages[1]&&n->param[prior][1]==0xf002);
+        CHECK(!CALL(W_REGISTERSHELLHOOK,0,1)&&!n->shell_messages[0]);
+        ne_shell_window(&other,1);pc_close(&other);
+        CHECK(!p->peer&&n->used==prior+2);
+        n->used=prior;
+    }
+    emit("shell-filter");
+    for(unsigned task=0;task<2;task++)
+    {
+        unsigned args[]={0,cs,0x3456,0x789a,0,cs,n->task};
+        sp=n->top-12-2*task;
+        for(unsigned j=0;j<6+task;j++) putw16(p,b+sp+2*j,args[j]);
+        p->s[CS]=NE_GATE;p->ip=task?W_ENUMTASKWINDOWS:W_ENUMWINDOWS;p->r[SP]=sp;
         memory[code_base+1]=6;ne_bind(&n->imports,p->ip);
         pc_run(p,1);
         unsigned frame=b+p->r[SP];
@@ -1258,6 +1422,21 @@ static void layout_tests(void) {
               word(p,frame+6)==0x789a&&word(p,frame+8)==1);
         p->r[AX]=0;pc_run(p,2);
         CHECK(!p->stop&&!n->depth&&p->r[SP]==n->top&&!p->r[AX]);
+    }
+    for(unsigned accept=0;accept<2;accept++) {
+        unsigned args[]={0,cs,0,0,0};
+        sp=n->top-10;
+        for(unsigned j=0;j<5;j++) putw16(p,b+sp+2*j,args[j]);
+        p->s[CS]=NE_GATE;p->ip=W_EXITWINDOWS;p->r[SP]=sp;
+        unsigned oldcs=n->proc_cs,oldproc=n->proc;
+        n->proc_cs=cs;n->proc=0;memory[code_base+1]=10;
+        ne_bind(&n->imports,p->ip);pc_run(p,1);
+        CHECK(n->depth==1&&word(p,b+p->r[SP]+10)==0x11);
+        p->r[AX]=accept;pc_run(p,2);
+        CHECK(n->depth==1&&word(p,b+p->r[SP]+10)==0x16&&word(p,b+p->r[SP]+8)==accept);
+        pc_run(p,2);
+        CHECK(!p->stop&&!n->depth&&p->r[SP]==n->top&&n->quit==accept&&p->r[AX]==accept);
+        n->quit=0;n->proc_cs=oldcs;n->proc=oldproc;
     }
     memory[code_base+1]=14;
     for(unsigned family=0;family<2;family++) {

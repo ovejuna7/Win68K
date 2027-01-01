@@ -50,6 +50,19 @@ static unsigned string_call(PC *p,unsigned api,unsigned a) {
     }
     return dst;
 }
+static unsigned atom_id(NE *n,const char *name,int find) {
+    int slot=-1;
+    for(int i=0;i<24;i++) {
+        if(!n->atoms[i].refs) {if(slot<0) slot=i;continue;}
+        if(!compare(name,n->atoms[i].name)) {
+            if(!find&&n->atoms[i].refs<65535) n->atoms[i].refs++;
+            return 0xc000+i;
+        }
+    }
+    if(find||slot<0) return 0;
+    for(int j=0;(n->atoms[slot].name[j]=name[j])!=0;j++) {}
+    n->atoms[slot].refs=1;return 0xc000+slot;
+}
 static unsigned atom_call(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;
     unsigned atom=word(p,a);
@@ -67,17 +80,7 @@ static unsigned atom_call(PC *p,unsigned api,unsigned a) {
     if(!word(p,a+2)) return atom<0xc000?atom:0;
     char name[48];
     if(string(p,a,name,sizeof name)<1) return 0;
-    int slot=-1,find=api==W_FINDATOM||api==W_GLOBALFINDATOM;
-    for(int i=0;i<24;i++) {
-        if(!n->atoms[i].refs) {if(slot<0) slot=i;continue;}
-        if(!compare(name,n->atoms[i].name)) {
-            if(!find&&n->atoms[i].refs<65535) n->atoms[i].refs++;
-            return 0xc000+i;
-        }
-    }
-    if(find||slot<0) return 0;
-    for(int j=0;(n->atoms[slot].name[j]=name[j])!=0;j++) {}
-    n->atoms[slot].refs=1;return 0xc000+slot;
+    return atom_id(n,name,api==W_FINDATOM||api==W_GLOBALFINDATOM);
 }
 static unsigned prop_call(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;

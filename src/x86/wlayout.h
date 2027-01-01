@@ -114,6 +114,69 @@ static unsigned class_value(PC *p,unsigned api,unsigned a) {
 
 /* Handle ownership is local to this module. Stock resources are shared
    constants. Private copies must be destroyed individually. */
+/* Dynamic DIB icons own one immutable copy of their XOR and AND masks.
+   A private arena block has no guest selector. Copies share the payload
+   until the last handle closes. Resource numbers and stock IDs never
+   overlap the private range. */
+enum { MASK_FIRST=0x8000 };
+static unsigned load_icon_masks(PC *p,unsigned handle,unsigned modern) {
+    NE *n=&p->ne;
+    unsigned size=heap_op(p,W_GLOBALSIZE,handle,0,0);
+    unsigned src=ne_map(p,handle,0,size,0);
+    if(!modern||!src||size<48||farval(p,src)!=40||word(p,src+12)!=1||
+       farval(p,src+16)||farval(p,src+32)>256) return 0;
+    unsigned w=farval(p,src+4),height=farval(p,src+8),bits=word(p,src+14);
+    if(!w||w>256||!height||height>512||(height&1)||(bits!=1&&bits!=4&&bits!=8)) return 0;
+    unsigned h=height/2,palette=farval(p,src+32);
+    if(!palette) palette=1u<<bits;
+    if(palette>(1u<<bits)) return 0;
+    unsigned stride=((w*bits+31)/32)*4,mask=((w+31)/32)*4;
+    unsigned offset=40+4*palette,bytes=4+2*h*mask;
+    if(offset+h*(stride+mask)>size) return 0;
+    unsigned slot=0,base;
+    while(slot<16&&n->image[slot].resource) slot++;
+    NEBlock *span=ne_private_span(p,bytes,2,&base);
+    if(slot==16||!span) return 0;
+    unsigned index=span-n->global;
+    /* No publication until every palette reference has been checked. */
+    putw16(p,base,w);putw16(p,base+2,h);
+    for(unsigned y=0;y<h;y++) {
+        unsigned in=src+offset+y*stride,out=base+4+(h-1-y)*mask*2;
+        memcpy(p->ram+out,p->ram+src+offset+h*stride+y*mask,mask);
+        memset(p->ram+out+mask,0,mask);
+        for(unsigned x=0;x<w;x++) {
+            unsigned bit=x*bits,entry=(p->ram[in+bit/8]>>(8-bits-bit%8))&((1u<<bits)-1);
+            if(entry>=palette) return 0;
+            if(!dark(farval(p,src+40+entry*4))) p->ram[out+mask+x/8]|=128>>(x%8);
+        }
+    }
+    n->global[index]=(NEBlock){65535,0,1,0,base,bytes};
+    n->image[slot].resource=MASK_FIRST+index;
+    n->image[slot].icon=1;
+    return 0x900+slot;
+}
+static int draw_masks(PC *p,unsigned dc,int x,int y,unsigned handle) {
+    NE *n=&p->ne;
+    unsigned slot=handle-0x900;
+    WDC *d=lookup_dc(n,dc);
+    if(!d||d==n->dc+1||slot>=16||!n->image[slot].icon) return 0;
+    unsigned index=n->image[slot].resource-MASK_FIRST;
+    if(index>=NE_GLOBALS) return 0;
+    NEBlock *block=n->global+index;
+    unsigned base=block->base;
+    if(block->sel||!block->locks||block->size<4||base>p->capacity||block->size>p->capacity-base) return 0;
+    unsigned w=word(p,base),h=word(p,base+2),stride=((w+31)/32)*4;
+    if(!w||w>256||!h||h>256||4+2*h*stride!=block->size) return 0;
+    x+=d->vx-d->wx;y+=d->vy-d->wy;
+    for(unsigned row=0;row<h;row++) for(unsigned col=0;col<w;col++) {
+        int old=pixel(n,d,x+col,y+row,-1);
+        if(old<0) continue;
+        unsigned pos=base+4+row*stride*2+col/8,bit=128>>(col%8);
+        int keep=!!(p->ram[pos]&bit),flip=!!(p->ram[pos+stride]&bit);
+        pixel(n,d,x+col,y+row,!((!old&&keep)^flip));
+    }
+    return 1;
+}
 static unsigned image_handle(PC *p,unsigned api,unsigned a) {
     NE *n=&p->ne;
     unsigned h=word(p,a);
@@ -132,12 +195,15 @@ static unsigned image_handle(PC *p,unsigned api,unsigned a) {
             if(i>=16||!n->image[i].resource||n->image[i].icon!=icon) return 0;
             if(!copy) {
                 if(!icon&&(unsigned)n->cursor==h) return 0;
+                unsigned index=n->image[i].resource-MASK_FIRST;
+                if(index<NE_GLOBALS&&!--n->global[index].locks) n->global[index]=(NEBlock){0};
                 n->image[i].resource=0;return 1;
             }
             resource=n->image[i].resource;
         }
     }
     for(unsigned i=0;i<16;i++) if(!n->image[i].resource) {
+        if(resource-MASK_FIRST<NE_GLOBALS) n->global[resource-MASK_FIRST].locks++;
         n->image[i].resource=resource;n->image[i].icon=icon;return 0x900+i;
     }
     return 0;

@@ -12,7 +12,7 @@ static inline int ne_bind(NEImports *m,unsigned id) {
     m->bit[id>>3]|=1u<<(id&7);
     return 1;
 }
-enum { NE_SEGMENTS=128, NE_BLOCKS=48, NE_RES=512, NE_FLAGS=0x12, NE_GATE=0xffff, NE_RETURN=0xfffe, NE_DLL_INIT=0xfffd, NE_EVENTS=8 };
+enum { NE_SEGMENTS=128, NE_BLOCKS=48, NE_GLOBALS=128, NE_RES=512, NE_FLAGS=0x12, NE_GATE=0xffff, NE_RETURN=0xfffe, NE_DLL_INIT=0xfffd, NE_EVENTS=8 };
 enum { GET_VERSION,WAIT_EVENT,GET_MODULE,LENGTH,INIT_TASK,MESSAGE_BOX,INIT_APP,
        POST_QUIT,BEGIN_PAINT,END_PAINT,CREATE,SHOW,REGISTER,DEFAULT_PROC,
        GET_MESSAGE,TRANSLATE,DISPATCH,INVALIDATE,CURSOR,FORMAT,TEXT_OUT,
@@ -602,7 +602,10 @@ enum { GET_VERSION,WAIT_EVENT,GET_MODULE,LENGTH,INIT_TASK,MESSAGE_BOX,INIT_APP,
        W_GETMETAFILEBITS, W_SETMETAFILEBITS,
        W_DLGDIRSELECT, W_DLGDIRLIST,
        W_DEFFRAMEPROC, W_DEFMDICHILDPROC, W_TRANSLATEMDISYSACCEL,
-       W_ENUMWINDOWS,W_WINEXEC,NE_APIS };
+       W_ENUMWINDOWS,W_WINEXEC,W_LOCALSHRINK,
+       W_REGISTERSHELLHOOK,W_CALLMSGFILTER,W_ENUMTASKWINDOWS,
+       W_TRACKPOPUPMENU,W_EXITWINDOWS,W_DIRECTRESALLOC,W_LOADICONHANDLER,
+       W_SHOWSCROLLBAR,W_DRAGQUERYPOINT,W_FINDEXECUTABLE,NE_APIS };
 #ifdef __m68k__
 typedef struct { uint16_t name,ordinal; uint8_t dll,bytes; } NEImport;
 extern const char ne_strings[];
@@ -622,7 +625,17 @@ typedef struct {
 typedef struct {
     uint16_t cs,ip,sp,restore,ds,es,ax,dx,send;
 } NEFrame;
+/* Synchronous SendMessage can nest through multiple child windows. */
+enum { NE_CALLBACKS=8 };
 typedef struct { uint16_t handle,sel,locks,flags; unsigned base,size; } NEBlock;
+/* A decoded stream of word transfers, with constant index increments. */
+typedef struct {
+    uint8_t bytes[64];
+    unsigned length,cost,pairs,src,dst,from,to,data,counter,wide;
+    unsigned advance[2],carry_reg,carry_add;
+    uint16_t read[4],write[4];
+} CopyLoop;
+_Static_assert(NE_GLOBALS*sizeof(NEBlock)<=16*sizeof(CopyLoop),"DOS/NE storage budget");
 typedef struct {
     uint16_t pen,brush,bitmap,font,palette,owner;
     int16_t x,y,wx,wy,vx,vy,ww,wh,vw,vh,bx,by;
@@ -682,7 +695,7 @@ typedef struct {
     NEImports imports,seen;
     NESegment *seg;
     unsigned stack,top,heap,arena,psp_base;
-    uint16_t next_sel,nres;
+    uint16_t next_sel,nres,heap_floor,dll_floor;
     struct NEResource { uint16_t type,id,sel,uses; unsigned base,size,offset,mutable_data; } *res;
     struct { uint16_t id,source,limit; } alias[16];
     uint8_t cls[90];
@@ -694,12 +707,17 @@ typedef struct {
     uint16_t deferring,deferred_mask,show_mask,hide_mask;
     unsigned stamp[NE_EVENTS],message_time;
     uint16_t queue_limit,new_events;
-    NEBlock global[NE_BLOCKS],local[NE_BLOCKS];
+    /* pc_load clears the entire task before selecting its execution mode.
+       Only the real-mode CPU fast path decodes loops. Only protected-mode
+       tasks allocate NE handles. Neither view survives a task replacement. */
+    union { CopyLoop dos_loops[16]; NEBlock global[NE_GLOBALS]; };
+    NEBlock local[NE_BLOCKS];
     struct { unsigned base,pos,size; char path[16]; uint16_t mode,sequence; } temp;
     uint16_t lib_refs[8],driver,viewer,clip_changed;
     uint8_t reg_refs[16];
     unsigned mode,error_mode,task,tasks,resource_names,resource_len;
     uint16_t menu,menu_count,menu_open,menu_created;
+    struct {int16_t x,y;uint16_t handle,selected;} popup;
     uint16_t opened,opener,clip_owner,format,clip_handle,text_copy,caret,caret_shown,cw,ch,cx,cy,blink,swapped;
     Box cursor_box;
     uint8_t keys[256],patterns[32][8];
@@ -724,20 +742,28 @@ typedef struct {
     int mx,my,cursor,cursor_count,double_click,scroll[2][3];
     int tx,ty,visible,painting,dirty,quit,exit_code;
     int pressed,capture,dx,dy;
-    unsigned keyboard_hook[2],used,depth,last_api;
+    uint16_t shell_messages[3],shell_present;
+    struct {
+        unsigned record,play,due;
+        uint16_t message,low,high,active;
+    } journal;
+    unsigned filter_hook[2],keyboard_hook[2],used,depth,last_api;
     uint16_t event[NE_EVENTS],param[NE_EVENTS][4];
     uint8_t priority_post[NE_EVENTS];
-    NEFrame frame[4];
-    struct {RasterLine line;unsigned proc,arg;} dda[4];
+    NEFrame frame[NE_CALLBACKS];
+    struct {RasterLine line;unsigned proc,arg;} dda[NE_CALLBACKS];
     uint16_t sound_open,alternate,client_button,client_stride;
 } NE;
 
 /* Directory snapshots use an unselectable reservation in the existing
    global arena. Names, never disk iterators, survive a media change. */
-typedef struct { uint8_t count,top; char row[132][16]; } WDirectory;
+/* One packed string pool per populated list, shared by DlgDirList and
+   ordinary list-box messages. Offsets are relative to this task's pool. */
+typedef struct { uint8_t count,top; uint16_t used,offset[132]; char text[132*16]; } WDirectory;
+static inline char *list_row(WDirectory *d,unsigned i) {return d->text+d->offset[i];}
 static inline WDirectory *directory_rows(NE *n,const WControl *c) {
     unsigned k=c->extra[0];
-    if(c->edit!=6||!k||k>NE_BLOCKS||!n->workspace) return 0;
+    if(c->edit!=6||!k||k>NE_GLOBALS||!n->workspace) return 0;
     NEBlock *b=n->global+k-1;
     if(b->sel||b->handle!=65535||b->size!=sizeof(WDirectory)||
        b->base>n->workspace_size||b->size>n->workspace_size-b->base) return 0;

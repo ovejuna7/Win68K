@@ -77,7 +77,7 @@ static inline void copy_word(PC *p,const uint8_t *in,uint8_t *out) {
     if(out[1]!=in[1]) video_write(p,a+1,in[1]);
 }
 static unsigned copy_loop(PC *p,const uint8_t *code,unsigned ip,unsigned budget) {
-    CopyLoop *l=&p->loops[ip&15];
+    CopyLoop *l=&p->ne.dos_loops[ip&15];
     if(!l->length||!matches(code,l->bytes,l->length)) {
         unsigned len=decode_copy(l,code);
         if(!len) l->cost=0;

@@ -51,7 +51,9 @@ def split_library(init_ok=True, target=2):
                          (28,3),(32,1),(34,64),(36,88),(38,90),(40,112),
                          (42,112),(44,400),(50,1),(54,2)]:
         word(offset,value)
-    for i,row in enumerate([(256,5,0x100,5),(272,19,0,19),(288,16,1,32)]):
+    # RETF 6 ends in a zero operand omitted from the file span.
+    # The next byte in the file is deliberately nonzero and inaccessible.
+    for i,row in enumerate([(256,5,0x100,5),(272,17,0,19),(288,16,1,32)]):
         struct.pack_into('<4H',b,192+i*8,*row)
     b[218:227]=b'\x05TWICE\x07\0\0'
     b[248:256]=bytes([6,0,1,1,1,0,0,0])
@@ -61,4 +63,5 @@ def split_library(init_ok=True, target=2):
     b[544:548]=bytes([0xb8,int(init_ok),0,0xcb])
     code=bytes.fromhex('55 89e5 ff760a ff5e06 01c0 5d ca0600 90')
     b[548:548+len(code)]=code
+    b[544+17]=0xff
     return bytes(b)

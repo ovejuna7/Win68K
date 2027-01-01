@@ -198,11 +198,13 @@ void ne_menu(NE *n,Surface *s,Box clip) {
         Box b=n->caret==1?(Box){n->window.x+4,n->window.y+20,0,0}:ne_control(n,n->caret-2);
         fill(s,clip,(Box){b.x+n->cx,b.y+n->cy,n->cw?n->cw:1,n->ch?n->ch:16},INK);
     }
-    if(!n->menu) return;
+    if(!n->menu&&!n->popup.handle) return;
     for(unsigned i=0;i<n->menu_count;i++) {
-        if(n->item[i].parent&&n->item[i].parent!=n->menu_open) continue;
+        if(n->popup.handle) {
+            if(n->popup.handle!=0x300u+n->item[i].parent) continue;
+        } else if(n->item[i].parent&&n->item[i].parent!=n->menu_open) continue;
         Box b=ne_item(n,i);
-        int active=n->menu_open==i+1||(n->item[i].flags&128);
+        int active=n->popup.selected==i+1||n->menu_open==i+1||(n->item[i].flags&128);
         fill(s,clip,b,active?NAVY:WHITE);
         label(s,clip,b.x+4,b.y+4,n->item[i].label,active?WHITE:INK,1);
         if(n->item[i].parent) fill(s,clip,(Box){b.x+b.w-1,b.y,1,b.h},INK);
@@ -243,7 +245,7 @@ int ne_special(NE *n,unsigned i,Surface *s,Box clip) {
             if(y+11>=b.y+b.h) break;
             int sel=c->checked==j+1;
             if(sel) fill(s,clip,(Box){b.x+1,y,b.w-2,13},NAVY);
-            label(s,clip,b.x+3,y,d->row[j],sel?WHITE:INK,1);
+            label(s,clip,b.x+3,y,list_row(d,j),sel?WHITE:INK,1);
         }
         return 1;
     }

@@ -53,6 +53,11 @@ static unsigned pop(PC *p) {
 void pc_win_dos(PC *p) {
     switch(hi(p->r[AX])) {
     case 0x30:case 0x4c:case 0x2a:case 0x2c:pc_int(p,33);return;
+    case 0x44:
+        /* Get device information is register-only. Other IOCTL requests
+           can carry a real-mode buffer and must stay out of this path. */
+        if(p->r[AX]==0x4400) {pc_int(p,33);return;}
+        break;
     case 0x43:
         if(p->r[AX]==0x4300) {
             char path[128];unsigned i=0;

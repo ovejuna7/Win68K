@@ -49,7 +49,8 @@ int main(int argc,char **argv) {
            commands run only at idle, through the ordinary input path. */
         const char *actions=getenv("WIN68K_REPLAY");
         unsigned ms=0;
-        for(int j=0;j<500000&&!p->stop;j++) {
+        int limit=getenv("WIN68K_LONG_TRIAL")?5000000:500000;
+        for(int j=0;j<limit&&!p->stop;j++) {
             if(n->active&&!(j%256)) {ms+=16;ne_clock(p,ms);}
             if(actions&&*actions=='@') {
                 int delay,x,y,len;

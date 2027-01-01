@@ -9,7 +9,7 @@ static PC peer;
 static unsigned char mem2[FULL_RAM];
 static unsigned launch_child(PC *owner,const char *command,unsigned show) {
     char name[128];
-    const char *args=command_path(name,command);
+    const char *args=launch_path(name,command);
     if(!args)return 11;
     if(owner->peer)return 8;
     unsigned size=owner->capacity==FULL_RAM?RAM:COMPACT_RAM;
@@ -35,7 +35,7 @@ static int duo(int large,const char *name) {
     unsigned cb;
     int timer=!strcmp(name,"Q005.EXE");
     int hooks=!strcmp(name,"Q008.EXE");
-    int launch=!strcmp(name,"Q009.EXE");
+    int launch=!strcmp(name,"Q009.EXE")||!strcmp(name,"Q011.EXE");
     if(!f||fread(disk,1,sizeof disk,f)!=sizeof disk||fclose(f))return 90;
     memcpy(exchange,disk,sizeof disk);
     memcpy(exchange+3,"WIN68K  ",8);

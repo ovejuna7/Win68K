@@ -49,7 +49,7 @@ static unsigned hole(PC *p,int local,unsigned size,NEBlock *skip) {
     if(!local&&n->dll.local&&size) {
         while(limit>=first&&limit-first>=size) {
             unsigned high=first,next=first;
-            for(NEBlock *b=blocks;b<blocks+NE_BLOCKS;b++) {
+            for(NEBlock *b=blocks;b<blocks+NE_GLOBALS;b++) {
                 if(b==skip||!b->handle||b->base>=limit||b->base<first) continue;
                 if(b->base+b->size>high) {high=b->base+b->size;next=b->base;}
             }
@@ -60,7 +60,7 @@ static unsigned hole(PC *p,int local,unsigned size,NEBlock *skip) {
     }
     while(first<limit) {
         unsigned end=limit,next=limit;
-        for(NEBlock *b=blocks;b<blocks+NE_BLOCKS;b++) {
+        for(NEBlock *b=blocks;b<blocks+(local?NE_BLOCKS:NE_GLOBALS);b++) {
             if(b==skip||!b->handle||b->base<first||b->base>=end) continue;
             end=b->base;next=b->base+b->size;
         }
@@ -69,6 +69,80 @@ static unsigned hole(PC *p,int local,unsigned size,NEBlock *skip) {
         first=next;
     }
     return size?0:best;
+}
+/* Find task-owned storage without issuing a guest handle. This is a
+   proposal until the caller publishes the block. Do not allocate or
+   enter a guest callback between this check and publication. */
+NEBlock *ne_private_span(PC *p,unsigned bytes,unsigned align,unsigned *base) {
+    NE *n=&p->ne;
+    if(!bytes||!align||(align&(align-1))||align>16||align-1>p->capacity||bytes>p->capacity-(align-1)) return 0;
+    for(unsigned i=0;i<NE_GLOBALS;i++) if(!n->global[i].handle) {
+        unsigned pos=hole(p,0,bytes+align-1,0);
+        if(!pos) return 0;
+        *base=(pos+align-1)&~(align-1);
+        return n->global+i;
+    }
+    return 0;
+}
+/* Compact a mapped local heap, with no guest calls or fallible operations
+   after validation. Fixed spans, locks and the editor's retained view are
+   barriers. Stable ordering lets each copy move down without scratch RAM. */
+static unsigned compact_extent(uint8_t *data,unsigned start,unsigned size,
+                               NEBlock *blocks,unsigned count,unsigned pinned,
+                               unsigned minimum) {
+    NEBlock *order[NE_BLOCKS];
+    unsigned used=0;
+    if(count>NE_BLOCKS||start>65536||size>65536-start) return 0;
+    for(unsigned i=0;i<count;i++) {
+        NEBlock *b=blocks+i;
+        if(!b->handle||!b->size) continue;
+        if(b->base<start||b->size>size||b->base-start>size-b->size) return 0;
+        unsigned k=used++;
+        while(k&&order[k-1]->base>b->base) {order[k]=order[k-1];k--;}
+        order[k]=b;
+    }
+    for(unsigned i=1;i<used;i++)
+        if(order[i-1]->base+order[i-1]->size>order[i]->base) return 0;
+    if(minimum>=size) return size;
+    unsigned next=start;
+    for(unsigned i=0;i<used;i++) {
+        NEBlock *b=order[i];
+        if((b->flags&2)&&!b->locks&&b->handle!=pinned&&next<b->base) {
+            move_bytes(data+next,data+b->base,b->size);
+            b->base=next;
+        }
+        next=b->base+b->size;
+    }
+    return next-start>minimum?next-start:minimum;
+}
+static unsigned local_shrink(PC *p,unsigned selector,unsigned request) {
+    NE *n=&p->ne;
+    if(!selector) selector=p->s[DS];
+    int lib=n->dll.local&&selector==n->dll.data;
+    if(!lib&&selector!=n->data) return 0;
+    unsigned start=lib?n->dll.local_base:n->top,size=lib?n->dll.heap:n->heap;
+    unsigned floor=lib?n->dll_floor:n->heap_floor;
+    if(!size||floor>size||start>65536||size>65536-start) return 0;
+    unsigned base=ne_map(p,selector,0,start+size,1);
+    if(!base||base>p->capacity||start+size>p->capacity-base) return 0;
+    unsigned minbytes=request<floor?floor:(request+1)&~1u;
+    unsigned extent=compact_extent(p->ram+base,start,size,lib?n->dll.local:n->local,
+                                    NE_BLOCKS,lib?0:n->edit.handle,minbytes);
+    if(!extent||extent==size) return extent;
+    if(lib) n->dll.heap=extent;
+    else n->heap=extent;
+    /* Only reclaim a trailing segment. An interior DGROUP keeps its
+       backing for regrowth without invalidating later owners. */
+    for(unsigned i=0;i<n->nseg;i++) {
+        NESegment *d=n->seg+i;
+        if(d->sel==selector&&d->size==start+size&&
+           ((base+d->size+15)&~15u)==n->arena) {
+            d->size=start+extent;
+            n->arena=(base+d->size+15)&~15u;
+            break;
+        }
+    }
+    return extent;
 }
 /* The header describes the initial heap. Grow only into unowned
    contiguous bytes, preserving every existing near pointer and selector. */
@@ -84,6 +158,11 @@ static unsigned grow_local(PC *p,unsigned size,NEBlock *skip) {
     for(unsigned i=0;i<n->nseg;i++) {
         NESegment *d=n->seg+i;
         if(d->sel!=(lib?n->dll.data:n->data)) continue;
+        if(start+size<=d->size) {
+            if(lib) n->dll.heap=start+size-n->dll.local_base;
+            else n->heap=start+size-n->top;
+            return start;
+        }
         unsigned end=d->base+start+size;
         /* DLL near pointers survive movement of their selector. Leave
            the existing region intact until all bounds have been checked. */
@@ -91,13 +170,13 @@ static unsigned grow_local(PC *p,unsigned size,NEBlock *skip) {
             unsigned dest=(n->arena+15)&~15u;
             end=dest+start+size;
             if(end>p->capacity||start+size<d->size) return 0;
-            for(unsigned j=0;j<NE_BLOCKS;j++)
+            for(unsigned j=0;j<NE_GLOBALS;j++)
                 if(n->global[j].handle&&n->global[j].base<end) return 0;
             move_bytes(p->ram+dest,p->ram+d->base,d->size);
             d->base=dest;
         }
         if(((d->base+d->size+15)&~15u)<n->arena||end>p->capacity) return 0;
-        for(unsigned j=0;j<NE_BLOCKS;j++)
+        for(unsigned j=0;j<NE_GLOBALS;j++)
             if(n->global[j].handle&&n->global[j].base<end) return 0;
         if(d->size<start+size) d->size=start+size;
         if(lib) n->dll.heap=start+size-n->dll.local_base;
@@ -115,7 +194,7 @@ static unsigned heap_op(PC *p,unsigned api,unsigned h,unsigned size,unsigned fla
     int alloc=api==W_LOCALALLOC||api==W_GLOBALALLOC;
     int resize=api==W_LOCALREALLOC||api==W_GLOBALREALLOC;
     if(api==W_LOCALCOMPACT||api==W_GLOBALCOMPACT) return hole(p,local,0,0);
-    for(unsigned i=0;i<NE_BLOCKS;i++) {
+    for(unsigned i=0;i<(local?NE_BLOCKS:NE_GLOBALS);i++) {
         NEBlock *x=blocks+i;
         if(alloc?!x->handle:(h&&(local||x->sel)&&x->handle&&(x->handle==h||
            (api==W_LOCALHANDLE&&x->base==h)||(!local&&x->sel==h)))) {b=x;break;}
@@ -140,6 +219,7 @@ static unsigned heap_op(PC *p,unsigned api,unsigned h,unsigned size,unsigned fla
             b->size=b->base=0;return h;
         }
         if(!size||size>65536||b->locks) return 0;
+        if(alloc&&n->next_sel>=0xfff0) return 0;
         size=(size+1)&~1u;
         unsigned pos=hole(p,local,size,b);
         if(!pos&&local&&(alloc||(b->flags&2)||(flags&2))) pos=grow_local(p,size,b);
@@ -193,6 +273,61 @@ static unsigned heap_call(PC *p,unsigned api,unsigned a) {
     if(local&&h==p->ne.edit.handle&&value&&api==W_LOCALREALLOC) p->ne.edit.text=0;
     if(h==p->ne.edit.handle&&api==W_LOCALFREE&&!value) p->ne.edit.text=0;
     return value;
+}
+/* Win16 DROPFILESTRUCT precedes an ANSI list ending in an extra NUL.
+   Validate the entire list before writing a caller buffer or freeing it. */
+static unsigned drop_call(PC *p,unsigned api,unsigned a) {
+    unsigned handle=word(p,a+(api==W_DRAGQUERYPOINT?4:api==W_DRAGQUERYFILE?8:0));
+    unsigned size=heap_op(p,W_GLOBALSIZE,handle,0,0);
+    unsigned b=ne_map(p,handle,0,size,0);
+    if(!b||size<10) return 0;
+    unsigned pos=word(p,b),count=0,index=api==W_DRAGQUERYFILE?word(p,a+6):0;
+    unsigned start=0,len=0;
+    if(pos<8||pos>=size) return 0;
+    while(pos<size&&p->ram[b+pos]) {
+        unsigned first=pos;
+        while(pos<size&&p->ram[b+pos]) pos++;
+        if(count++==index) {start=b+first;len=pos-first;}
+        pos++;
+    }
+    if(!count||pos>=size) return 0;
+    if(api==W_DRAGFINISH) return heap_op(p,W_GLOBALFREE,handle,0,0);
+    if(api==W_DRAGQUERYPOINT) {
+        unsigned out=mapped(p,farval(p,a),4,1);
+        if(!out) return 0;
+        unsigned client=!word(p,b+6);
+        move_bytes(p->ram+out,p->ram+b+2,4);
+        return client;
+    }
+    if(index==65535) return count;
+    if(!start||!farval(p,a+2)) return len;
+    unsigned cap=word(p,a);
+    if(!cap) return 0;
+    if(len>=cap) len=cap-1;
+    unsigned out=mapped(p,farval(p,a+2),len+1,1);
+    if(!out) return 0;
+    move_bytes(p->ram+out,p->ram+start,len);p->ram[out+len]=0;
+    return len;
+}
+static unsigned find_executable(PC *p,unsigned a) {
+    char path[128],name[128];
+    int len=checked_string(p,a+8,name,sizeof name);
+    if(len<=0) return 2;
+    unsigned i=0;
+    if(farval(p,a+4)&&name[1]!=':'&&name[0]!='\\'&&name[0]!='/') {
+        int dir=checked_string(p,a+4,path,sizeof path);
+        if(dir<0) return 3;
+        i=dir;
+        if(i&&path[i-1]!='\\'&&path[i-1]!='/') path[i++]='\\';
+    }
+    if(i+len>=sizeof path) return 3;
+    memcpy(path+i,name,len+1);
+    File file;
+    unsigned err=pc_open(p,&file,path);
+    if(err) return err;
+    close_file(&file);
+    if(!executable(path)) return 31;
+    return copy_out(p,farval(p,a),path,sizeof path)?33:8;
 }
 static unsigned resource(NE *n,unsigned type,unsigned id) {
     for(unsigned i=0;i<n->nres;i++)
@@ -580,7 +715,7 @@ static unsigned selector_call(PC *p,unsigned api,unsigned a) {
         for(unsigned j=0;j<n->nseg;j++) if(base==n->seg[j].base) {
             n->alias[i].source=n->seg[j].sel;return id;
         }
-        for(unsigned j=0;j<NE_BLOCKS;j++) if(n->global[j].sel&&base==n->global[j].base) {
+        for(unsigned j=0;j<NE_GLOBALS;j++) if(n->global[j].sel&&base==n->global[j].base) {
             n->alias[i].source=n->global[j].sel;return id;
         }
         return 0;

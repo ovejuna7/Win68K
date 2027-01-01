@@ -39,7 +39,7 @@ static unsigned mdi_new(PC *p,unsigned client,unsigned farptr,uint8_t *create) {
     NE *n=&p->ne;
     unsigned src=mapped(p,farptr,26,0);
     char name[32],title[64]={0};
-    if(!src||n->children>=control_limit(n)||n->depth>=4||
+    if(!src||n->children>=control_limit(n)||n->depth>=NE_CALLBACKS||
        checked_string(p,src,name,sizeof name)<=0||
        (farval(p,src+4)&&checked_string(p,src+4,title,sizeof title)<0)) return 0;
     WClass *cls=other_class(n,name);
